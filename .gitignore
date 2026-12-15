@@ -8,3 +8,4 @@ data-demo/
 *.db-*
 .DS_Store
 restore/
+sites/

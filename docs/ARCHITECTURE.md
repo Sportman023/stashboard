@@ -935,6 +935,13 @@ publishes no port: only Caddy reaches it on the compose network. The image is bu
 Watchtower running there is told to leave it alone. Caddy obtains and renews the HTTPS certificate, which
 needs ports 80 and 443 reachable from the internet.
 
+Because Caddy holds ports 80 and 443, other sites on the same server go through it as well. The `Caddyfile`
+imports `sites/*.caddy` from a folder mounted next to it, which `deploy.sh` neither copies nor removes and git
+ignores. A site added to the `Caddyfile` itself does not last: every deploy copies the file over, and since Caddy
+reads it only on start, the site keeps working until the next restart, possibly days later, and then
+disappears. An empty folder only makes Caddy log a warning. `install.sh` creates it before starting the
+containers.
+
 ## Demo
 
 `npm run demo` (`src/cli/demo.ts`) writes a made-up portfolio into `data-demo` and starts the server on it with
