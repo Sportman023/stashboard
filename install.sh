@@ -84,6 +84,7 @@ say "→ Building"
 say "→ Checking the API keys"
 "${DC[@]}" run --rm --no-deps -T stashboard src/cli/check.ts </dev/null || say "! The key check reported problems (see above). Continuing."
 say "→ Starting"
+mkdir -p sites
 "${DC[@]}" up -d --remove-orphans
 
 status=starting

@@ -160,6 +160,28 @@ git pull
 
 The database is migrated on start. The page reloads itself when it notices the new version.
 
+## Other sites on the same server
+
+Caddy holds ports 80 and 443, so another site on this server goes through it too. Put the site's block in a file
+ending in `.caddy` in `sites/`, next to the `Caddyfile`, for example `/opt/stashboard/sites/blog.caddy`:
+
+```caddyfile
+blog.example.com {
+	reverse_proxy blog:8080
+}
+```
+
+Then reload Caddy:
+
+```sh
+cd /opt/stashboard
+docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+Caddy reaches the site's container by name when that container is on the `stashboard_default` network. Updates
+leave `sites/` alone. Do not add the site to the `Caddyfile` itself: every update replaces that file, and the
+site disappears the next time Caddy restarts.
+
 ## Backups
 
 Once a day the app copies the database to `backups/` inside its data volume and keeps the last 14. That covers

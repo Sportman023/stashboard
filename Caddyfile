@@ -2,3 +2,5 @@
 	encode zstd gzip
 	reverse_proxy stashboard:8787
 }
+
+import sites/*.caddy

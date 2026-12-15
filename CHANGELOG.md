@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Other sites on the server can share its Caddy. A site block in a `.caddy` file in `sites/`, next to the
+  `Caddyfile`, is served too, and updates leave the folder alone. A site added to the `Caddyfile` itself
+  disappeared after an update once Caddy restarted.
 - Positions show the average entry of each asset: the average price of what you hold now, each coin at its
   price on the update it arrived. What an account held when it was added counts at the price of that day.
   Selling, or moving coins between your own accounts, leaves it as it is.
