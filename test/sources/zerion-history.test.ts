@@ -116,3 +116,26 @@ test('a backfill stops at the page budget and carries on, then later passes ask 
   );
   assert.deepEqual(third.cursor, { next: null, newest: '2026-04-01T00:00:00Z', backfilled: true });
 });
+
+test('a page that fails keeps what the pages before it found, and the next sync starts at the failed page', async () => {
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    if (url.searchParams.get('page[after]') === '2') return new Response('boom', { status: 500 });
+    return new Response(
+      JSON.stringify({
+        links: { next: `${url.origin}${url.pathname}?page[after]=2` },
+        data: [tx('0x2', 'trade', '2026-03-01T00:00:00Z', [transfer('ETH', 'in', 1, 2000)])],
+      }),
+    );
+  }) as typeof fetch;
+  const stream = zerionTransactions('key', '0xabc');
+  const result = await stream.fetch(null, { pages: 5 });
+  assert.deepEqual(
+    result.lots.map((l) => l.price),
+    [2000],
+  );
+  assert.match(result.error!, /HTTP 500/);
+  assert.equal(result.backfilled, false);
+  assert.deepEqual(result.warnings, []);
+  assert.match((result.cursor as { next: string }).next, /page\[after\]=2/);
+});

@@ -20,6 +20,8 @@ export interface LotFetch {
   lots: LotRecord[];
   cursor: unknown;
   warnings: string[];
+  backfilled: boolean;
+  error?: string;
 }
 
 export interface LotStream {

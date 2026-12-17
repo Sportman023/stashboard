@@ -5,6 +5,7 @@ import {
   bybitStreams,
   convertLots,
   executionLots,
+  pendingSince,
   splitSymbol,
   transferLots,
 } from '../../src/sources/bybit-history.ts';
@@ -161,4 +162,71 @@ test('trades are read in seven-day windows from two years back, and the next syn
   assert.deepEqual(first.cursor, { from: windows[2]![1] });
   await trades!.fetch(first.cursor, { pages: 1 });
   assert.equal(windows[3]![0], windows[2]![1]);
+});
+
+test('a deposit or withdrawal still pending holds the cursor at the time it was made', () => {
+  assert.equal(
+    pendingSince({ coin: 'BTC', status: 'Pending', createTime: '1767225600000' }, false, 1_800_000_000_000),
+    1767225600000,
+  );
+  assert.equal(
+    pendingSince({ coin: 'BTC', status: 'success', createTime: '1767225600000' }, false, 1_800_000_000_000),
+    null,
+  );
+  assert.equal(pendingSince({ coin: 'BTC', status: 'CancelByUser', createTime: '1' }, false, 1_800_000_000_000), null);
+  assert.equal(pendingSince({ coin: 'ETH', status: 3, successAt: '1767225600000' }, true, 1_800_000_000_000), null);
+  assert.equal(pendingSince({ coin: 'ETH', status: 2 }, true, 1_800_000_000_000), 1_800_000_000_000);
+});
+
+test('transfers are read again from a pending withdrawal, and from three days back once caught up', async () => {
+  const now = Date.now();
+  const created = now - 10 * 86_400_000;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    const rows =
+      url.pathname.includes('withdraw') && Number(url.searchParams.get('startTime')) <= created
+        ? [{ coin: 'BTC', amount: '0.1', status: 'Pending', createTime: String(created), withdrawId: '9' }]
+        : [];
+    return new Response(JSON.stringify(ok({ rows, nextPageCursor: '' })));
+  }) as typeof fetch;
+  const [, transfers] = bybitStreams(keys);
+  const held = await transfers!.fetch({ from: now - 40 * 86_400_000 }, { pages: 50 });
+  assert.deepEqual(held.lots, []);
+  assert.deepEqual(held.cursor, { from: created });
+  assert.equal(held.backfilled, true);
+  const clear = await transfers!.fetch({ from: now - 86_400_000 }, { pages: 50 });
+  const { from } = clear.cursor as { from: number };
+  assert.ok(Math.abs(from - (now - 3 * 86_400_000)) < 60_000);
+});
+
+test('a window that fails keeps the trades of the windows before it, and the next sync starts at that window', async () => {
+  const windows: [number, number][] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/v5/market/instruments-info') return new Response(JSON.stringify(ok({ list: [] })));
+    windows.push([Number(url.searchParams.get('startTime')), Number(url.searchParams.get('endTime'))]);
+    if (windows.length === 2)
+      return new Response(JSON.stringify({ retCode: 10006, retMsg: 'Too many visits', result: {} }));
+    const list = [
+      {
+        symbol: 'ETHUSDT',
+        side: 'Buy',
+        execPrice: '2000',
+        execQty: '1',
+        execValue: '2000',
+        execTime: String(windows[0]![0] + 1),
+        execId: `x${windows.length}`,
+        execType: 'Trade',
+      },
+    ];
+    return new Response(JSON.stringify(ok({ list, nextPageCursor: '' })));
+  }) as typeof fetch;
+  const [trades] = bybitStreams(keys);
+  const result = await trades!.fetch(null, { pages: 5 });
+  assert.equal(windows.length, 2);
+  assert.equal(result.lots.length, 2);
+  assert.match(result.error!, /Too many visits/);
+  assert.deepEqual(result.cursor, { from: windows[1]![0] });
+  assert.equal(result.backfilled, false);
+  assert.deepEqual(result.warnings, []);
 });

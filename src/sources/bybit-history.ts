@@ -8,8 +8,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HORIZON_MS = 729 * DAY_MS;
 const TRADE_WINDOW_MS = 7 * DAY_MS;
 const TRANSFER_WINDOW_MS = 30 * DAY_MS;
-const OVERLAP_MS = 10 * 60 * 1000;
+const TRADE_OVERLAP_MS = 10 * 60 * 1000;
+const TRANSFER_OVERLAP_MS = 3 * DAY_MS;
 const CONVERT_PAGES = 20;
+const DEPOSIT_DONE = '3';
+const DEPOSIT_FAILED = '4';
+const WITHDRAW_ENDED = new Set(['success', 'cancelbyuser', 'reject', 'fail']);
 
 export const bybitHistoryTiming = { pauseMs: 150 };
 
@@ -81,26 +85,45 @@ async function paced<T>(call: () => Promise<T>): Promise<T> {
   return result;
 }
 
+interface Window {
+  lots: LotRecord[];
+  pendingAt?: number | null;
+}
+
 async function walkWindows(
   raw: unknown,
   budget: PageBudget,
   windowMs: number,
-  readWindow: (start: number, end: number) => Promise<LotRecord[]>,
+  overlapMs: number,
+  readWindow: (start: number, end: number) => Promise<Window>,
 ): Promise<LotFetch> {
   const now = Date.now();
   let { from } = windowCursor(raw, now);
   from = Math.max(from, now - HORIZON_MS);
   const lots: LotRecord[] = [];
+  let pending: number | null = null;
+  let error: string | undefined;
   while (from < now && budget.pages > 0) {
     const end = Math.min(from + windowMs, now);
-    lots.push(...(await readWindow(from, end)));
+    let window: Window;
+    try {
+      window = await readWindow(from, end);
+    } catch (err) {
+      error = errorText(err);
+      break;
+    }
+    lots.push(...window.lots);
+    if (window.pendingAt != null && (pending === null || window.pendingAt < pending)) pending = window.pendingAt;
     from = end;
   }
   const caughtUp = from >= now;
+  const next = caughtUp ? now - overlapMs : from;
   return {
     lots,
-    cursor: { from: caughtUp ? now - OVERLAP_MS : from },
-    warnings: caughtUp ? [] : ['Older records are still being read. The next sync carries on'],
+    cursor: { from: pending === null ? next : Math.min(next, pending) },
+    warnings: caughtUp || error ? [] : ['Older records are still being read. The next sync carries on'],
+    backfilled: caughtUp,
+    ...(error && { error }),
   };
 }
 
@@ -149,7 +172,7 @@ export function bybitStreams(keys: ExchangeKeys): LotStream[] {
   const trades: LotStream = {
     source: 'bybit:trades',
     fetch: (raw, budget) =>
-      walkWindows(raw, budget, TRADE_WINDOW_MS, async (start, end) => {
+      walkWindows(raw, budget, TRADE_WINDOW_MS, TRADE_OVERLAP_MS, async (start, end) => {
         const pairs = await loadInstruments();
         const lots: LotRecord[] = [];
         let cursor = '';
@@ -173,15 +196,16 @@ export function bybitStreams(keys: ExchangeKeys): LotStream[] {
           }
           cursor = page.list.length > 0 ? (page.nextPageCursor ?? '') : '';
         } while (cursor);
-        return lots;
+        return { lots };
       }),
   };
 
   const transfers: LotStream = {
     source: 'bybit:transfers',
     fetch: (raw, budget) =>
-      walkWindows(raw, budget, TRANSFER_WINDOW_MS, async (start, end) => {
+      walkWindows(raw, budget, TRANSFER_WINDOW_MS, TRANSFER_OVERLAP_MS, async (start, end) => {
         const lots: LotRecord[] = [];
+        let pendingAt: number | null = null;
         const window = { startTime: String(start), endTime: String(end), limit: '50' };
         for (const [path, extra] of [
           ['/v5/asset/deposit/query-record', {}],
@@ -196,11 +220,15 @@ export function bybitStreams(keys: ExchangeKeys): LotStream[] {
               bybitSigned<{ rows: Record<string, string | number>[]; nextPageCursor?: string }>(keys, path, params),
             );
             const deposit = path.includes('deposit');
-            for (const row of page.rows) lots.push(...transferLots(row, deposit));
+            for (const row of page.rows) {
+              lots.push(...transferLots(row, deposit));
+              const at = pendingSince(row, deposit, start);
+              if (at !== null && (pendingAt === null || at < pendingAt)) pendingAt = at;
+            }
             cursor = page.rows.length > 0 ? (page.nextPageCursor ?? '') : '';
           } while (cursor);
         }
-        return lots;
+        return { lots, pendingAt };
       }),
   };
 
@@ -226,7 +254,7 @@ export function bybitStreams(keys: ExchangeKeys): LotStream[] {
         for (const row of page.list) lots.push(...(await convertLots(row, usd)));
         if (page.list.length < 100) break;
       }
-      return { lots, cursor: null, warnings };
+      return { lots, cursor: null, warnings, backfilled: true };
     },
   };
 
@@ -272,9 +300,17 @@ export async function executionLots(e: Execution, [base, quote]: [string, string
   ];
 }
 
+export function pendingSince(row: Record<string, string | number>, deposit: boolean, fallback: number): number | null {
+  const status = String(row.status ?? '').toLowerCase();
+  const ended = deposit ? status === DEPOSIT_DONE || status === DEPOSIT_FAILED : WITHDRAW_ENDED.has(status);
+  if (ended) return null;
+  const created = Number(deposit ? (row.createdTime ?? row.successAt) : row.createTime);
+  return Number.isFinite(created) && created > 0 ? created : fallback;
+}
+
 export function transferLots(row: Record<string, string | number>, deposit: boolean): LotRecord[] {
   const status = String(row.status ?? '');
-  if (deposit ? status !== '3' : status.toLowerCase() !== 'success') return [];
+  if (deposit ? status !== DEPOSIT_DONE : status.toLowerCase() !== 'success') return [];
   const time = Number(deposit ? (row.successAt ?? row.updatedTime) : (row.updateTime ?? row.createTime));
   const quantity = num(String(row.amount ?? ''));
   if (!(quantity > 0) || !Number.isFinite(time) || time <= 0) return [];

@@ -1,4 +1,5 @@
 import type { LotFetch, LotKind, LotRecord, LotStream, PageBudget } from '../domain/basis.ts';
+import { errorText } from '../lib/errors.ts';
 import { zerionGet } from './zerion.ts';
 
 interface Transfer {
@@ -88,9 +89,16 @@ export function zerionTransactions(apiKey: string, address: string): LotStream {
       const cursor = readCursor(raw);
       const lots: LotRecord[] = [];
       let newest = cursor.newest;
+      let error: string | undefined;
       const read = async (url: string): Promise<string | null> => {
         budget.pages--;
-        const page = await zerionGet<TransactionsPage>(url, apiKey, { onWait });
+        let page: TransactionsPage;
+        try {
+          page = await zerionGet<TransactionsPage>(url, apiKey, { onWait });
+        } catch (err) {
+          error = errorText(err);
+          return url;
+        }
         const found = transactionLots(page);
         lots.push(...found.lots);
         if (found.newest && (!newest || found.newest > newest)) newest = found.newest;
@@ -99,21 +107,25 @@ export function zerionTransactions(apiKey: string, address: string): LotStream {
 
       if (!cursor.backfilled) {
         let url: string | null = cursor.next ?? base;
-        while (url && budget.pages > 0) url = await read(url);
+        while (url && !error && budget.pages > 0) url = await read(url);
         return {
           lots,
           cursor: url ? { ...cursor, next: url, newest } : { next: null, newest, backfilled: true },
-          warnings: url ? ['Older transactions are still being read. The next sync carries on'] : [],
+          warnings: url && !error ? ['Older transactions are still being read. The next sync carries on'] : [],
+          backfilled: !url,
+          ...(error && { error }),
         };
       }
 
       const since = cursor.newest ? Date.parse(cursor.newest) - OVERLAP_MS : 0;
       let url: string | null = `${base}&filter[min_mined_at]=${since}`;
-      while (url && budget.pages > 0) url = await read(url);
+      while (url && !error && budget.pages > 0) url = await read(url);
       return {
         lots,
         cursor: url ? cursor : { ...cursor, newest },
-        warnings: url ? ['New transactions did not fit into this sync. The next sync carries on'] : [],
+        warnings: url && !error ? ['New transactions did not fit into this sync. The next sync carries on'] : [],
+        backfilled: true,
+        ...(error && { error }),
       };
     },
   };

@@ -69,17 +69,21 @@ const jettonLeg = (j: JettonPreview | undefined, amount: string | undefined, sid
 const tonLeg = (nano: number | undefined, side: 'in' | 'out'): Leg | null =>
   nano ? { token: NATIVE, symbol: NATIVE_SYMBOL, side, quantity: nano / 1e9 } : null;
 
+const sideOf = (me: string, sender?: AccountAddress, recipient?: AccountAddress): 'in' | 'out' | null =>
+  recipient?.address === me ? 'in' : sender?.address === me ? 'out' : null;
+
 function legsOf(action: Action, me: string): { kind: LotKind; legs: Leg[] } | null {
   if (action.status && action.status !== 'ok') return null;
-  const side = (sender?: AccountAddress): 'in' | 'out' => (sender?.address === me ? 'out' : 'in');
   if (action.TonTransfer) {
     const t = action.TonTransfer;
-    const leg = tonLeg(t.amount, side(t.sender));
+    const side = sideOf(me, t.sender, t.recipient);
+    const leg = side && tonLeg(t.amount, side);
     return leg ? { kind: 'transfer', legs: [leg] } : null;
   }
   if (action.JettonTransfer) {
     const t = action.JettonTransfer;
-    const leg = jettonLeg(t.jetton, t.amount, side(t.sender));
+    const side = sideOf(me, t.sender, t.recipient);
+    const leg = side && jettonLeg(t.jetton, t.amount, side);
     return leg ? { kind: 'transfer', legs: [leg] } : null;
   }
   if (action.JettonSwap) {
@@ -146,18 +150,30 @@ export function tonEvents(apiKey: string, address: string): LotStream {
       const legs: ReturnType<typeof eventLegs> = [];
       const warnings: string[] = [];
       let newest = cursor.newest;
+      let pending: number | null = null;
       let before = cursor.backfilled ? null : cursor.before;
       let more = true;
+      let error: string | undefined;
       while (more && budget.pages > 0) {
         budget.pages--;
-        const query = `limit=100${before ? `&before_lt=${before}` : ''}`;
-        const page = await tonGet<EventsPage>(`/accounts/${address}/events?${query}`, apiKey, onWait);
+        const query = `limit=100&subject_only=true${before ? `&before_lt=${before}` : ''}`;
+        let page: EventsPage;
+        try {
+          page = await tonGet<EventsPage>(`/accounts/${address}/events?${query}`, apiKey, onWait);
+        } catch (err) {
+          error = errorText(err);
+          break;
+        }
         const fresh = cursor.backfilled ? page.events.filter((e) => e.lt > (cursor.newest ?? 0)) : page.events;
-        for (const e of fresh) if (!newest || e.lt > newest) newest = e.lt;
+        for (const e of fresh) {
+          if (!newest || e.lt > newest) newest = e.lt;
+          if (e.in_progress && (pending === null || e.lt < pending)) pending = e.lt;
+        }
         legs.push(...eventLegs({ events: fresh }));
         before = page.next_from || null;
         more = before !== null && page.events.length > 0 && fresh.length === page.events.length;
       }
+      if (pending !== null && newest !== null && newest >= pending) newest = pending - 1;
 
       const charts = new Map<string, [number, number][]>();
       for (const token of new Set(legs.map((l) => l.token))) {
@@ -183,7 +199,7 @@ export function tonEvents(apiKey: string, address: string): LotStream {
       }));
 
       const backfilling = !cursor.backfilled;
-      const unfinished = more;
+      const unfinished = more || error !== undefined;
       return {
         lots,
         cursor: backfilling
@@ -193,9 +209,12 @@ export function tonEvents(apiKey: string, address: string): LotStream {
           : unfinished
             ? cursor
             : { ...cursor, newest },
-        warnings: unfinished
-          ? ['Not every transaction fit into this sync. The next sync carries on', ...warnings]
-          : warnings,
+        warnings:
+          unfinished && !error
+            ? ['Not every transaction fit into this sync. The next sync carries on', ...warnings]
+            : warnings,
+        backfilled: !backfilling || !unfinished,
+        ...(error && { error }),
       };
     },
   };

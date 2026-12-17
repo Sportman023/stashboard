@@ -32,9 +32,16 @@ const event = (
   lt,
 });
 
-test('transfers take their side from the sender, swaps give both legs, and spam is left out', () => {
+test('transfers take their side from the wallet’s place in them, swaps give both legs, and spam and others’ transfers are left out', () => {
   const legs = eventLegs({
     events: [
+      event('e0', 4, 1_767_225_600, [
+        {
+          type: 'TonTransfer',
+          status: 'ok',
+          TonTransfer: { sender: { address: '0:contract' }, recipient: { address: '0:other' }, amount: 7e9 },
+        },
+      ]),
       event('e1', 3, 1_767_225_600, [
         {
           type: 'TonTransfer',
@@ -121,4 +128,76 @@ test('events are priced from the chart, and the next pass reads only newer event
   const second = await stream.fetch(first.cursor, { pages: 5 });
   assert.deepEqual(second.lots, []);
   assert.equal(asked.at(-1)!.searchParams.has('before_lt'), false);
+});
+
+test('an event still in progress is read again next time, and the wallet asks only for its own events', async () => {
+  const asked: URL[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    asked.push(url);
+    if (url.pathname.endsWith('/rates/chart')) return new Response(JSON.stringify({ points: [] }));
+    const body = url.searchParams.has('before_lt')
+      ? { events: [], next_from: 0 }
+      : {
+          events: [
+            {
+              ...event('pending', 30, 1_767_225_600, [
+                {
+                  type: 'TonTransfer',
+                  status: 'ok',
+                  TonTransfer: { sender: { address: '0:bb' }, recipient: { address: ME }, amount: 1e9 },
+                },
+              ]),
+              in_progress: true,
+            },
+            event('done', 20, 1_767_225_600, [
+              {
+                type: 'TonTransfer',
+                status: 'ok',
+                TonTransfer: { sender: { address: '0:bb' }, recipient: { address: ME }, amount: 1e9 },
+              },
+            ]),
+          ],
+          next_from: 19,
+        };
+    return new Response(JSON.stringify(body));
+  }) as typeof fetch;
+
+  const stream = tonEvents('', ME);
+  const result = await stream.fetch(null, { pages: 5 });
+  assert.deepEqual(
+    result.lots.map((l) => l.externalId),
+    ['done:0:0'],
+  );
+  assert.deepEqual(result.cursor, { before: null, newest: 29, backfilled: true });
+  assert.equal(result.backfilled, true);
+  assert.equal(asked[0]!.searchParams.get('subject_only'), 'true');
+});
+
+test('a page that fails keeps the events read before it', async () => {
+  let calls = 0;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/rates/chart')) return new Response(JSON.stringify({ points: [] }));
+    if (++calls > 1) return new Response('down', { status: 500 });
+    return new Response(
+      JSON.stringify({
+        events: [
+          event('e1', 20, 1_767_225_600, [
+            {
+              type: 'TonTransfer',
+              status: 'ok',
+              TonTransfer: { sender: { address: '0:bb' }, recipient: { address: ME }, amount: 1e9 },
+            },
+          ]),
+        ],
+        next_from: 19,
+      }),
+    );
+  }) as typeof fetch;
+  const result = await tonEvents('', ME).fetch(null, { pages: 5 });
+  assert.equal(result.lots.length, 1);
+  assert.match(result.error!, /HTTP 500/);
+  assert.deepEqual(result.cursor, { before: 19, newest: 20, backfilled: false });
+  assert.equal(result.backfilled, false);
 });
