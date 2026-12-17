@@ -10,6 +10,7 @@ import {
   type ExchangeKind,
 } from '../services/exchanges.ts';
 import { getJson } from '../lib/http.ts';
+import { collectHedera } from '../sources/hedera.ts';
 import { collectTon } from '../sources/ton.ts';
 import { fetchChains, zerionQuota } from '../sources/zerion.ts';
 
@@ -85,6 +86,16 @@ async function checkTon(cfg: Config['tonapi'], ton: Wallet[]): Promise<void> {
   }
 }
 
+async function checkHedera(hedera: Wallet[]): Promise<void> {
+  if (hedera.length === 0) return report('skip', 'Hedera', 'no Hedera wallets');
+  for (const w of hedera) {
+    await step('Hedera', async () => {
+      const { holdings } = await collectHedera(w.address);
+      report('ok', 'Hedera', `${w.label} ${w.address}: balances are readable, ${holdings.length} read`);
+    });
+  }
+}
+
 async function checkCoingecko(cfg: Config['coingecko']): Promise<void> {
   if (!cfg.apiKey) return report('skip', 'CoinGecko', 'key is not set');
   await step('CoinGecko', async () => {
@@ -127,6 +138,7 @@ for (const kind of EXCHANGE_KINDS) {
 }
 await checkZerion(config.zerion, [...listWallets(db, 'all', 'evm'), ...listWallets(db, 'all', 'solana')]);
 await checkTon(config.tonapi, listWallets(db, 'all', 'ton'));
+await checkHedera(listWallets(db, 'all', 'hedera'));
 await checkCoingecko(config.coingecko);
 await checkFearGreed();
 

@@ -1,4 +1,4 @@
-export const WALLET_KINDS = ['evm', 'solana', 'ton'] as const;
+export const WALLET_KINDS = ['evm', 'solana', 'ton', 'hedera'] as const;
 export type WalletKind = (typeof WALLET_KINDS)[number];
 
 interface ParsedAddress {
@@ -44,6 +44,34 @@ function tonRaw(input: string): string | null {
   return `${buf.readInt8(1)}:${buf.subarray(2, 34).toString('hex')}`;
 }
 
+function hederaChecksum(id: string): string {
+  const p3 = 26 ** 3;
+  const p5 = 26 ** 5;
+  let sum = 0;
+  let even = 0;
+  let odd = 0;
+  [...id].forEach((ch, i) => {
+    const d = ch === '.' ? 10 : Number(ch);
+    sum = (31 * sum + d) % p3;
+    if (i % 2 === 0) even = (even + d) % 11;
+    else odd = (odd + d) % 11;
+  });
+  let c = ((((((id.length % 5) * 11 + even) * 11 + odd) * p3 + sum) % p5) * 1_000_003) % p5;
+  let out = '';
+  for (let i = 0; i < 5; i++, c = Math.floor(c / 26)) out = String.fromCharCode(97 + (c % 26)) + out;
+  return out;
+}
+
+function hederaId(input: string): string | null {
+  const parsed = /^((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-([a-z]{5}))?$/.exec(input);
+  if (!parsed) return null;
+  const id = parsed[1]!;
+  if (parsed[2] !== undefined && parsed[2] !== hederaChecksum(id)) {
+    throw new Error(`The checksum does not match account ${id}. Check the ID, or paste it without the checksum.`);
+  }
+  return id;
+}
+
 function parseAs(kind: WalletKind, address: string): ParsedAddress | null {
   if (kind === 'evm') {
     return /^0x[0-9a-fA-F]{40}$/.test(address) ? { kind, address, key: address.toLowerCase() } : null;
@@ -52,6 +80,10 @@ function parseAs(kind: WalletKind, address: string): ParsedAddress | null {
     return address.length >= 32 && address.length <= 44 && base58ByteLength(address) === 32
       ? { kind, address, key: address }
       : null;
+  }
+  if (kind === 'hedera') {
+    const id = hederaId(address);
+    return id ? { kind, address: id, key: id } : null;
   }
   const raw = tonRaw(address);
   return raw ? { kind, address, key: raw } : null;

@@ -13,7 +13,7 @@ src/
                    heat score, indicators, notification texts, types
   storage/         SQLite: schema and migrations, one module per concern, and the vault for secrets
   sources/         one client per external API: Binance, Bybit, OKX, Gate, BingX, Zerion, Lighter, Aster,
-                   TonAPI, market data, Fear & Greed, Web Push
+                   TonAPI, Hedera, market data, Fear & Greed, Web Push
   services/        processes that combine them: collection, signals, categories, logos, exchanges, shares, views,
                    the board, notifications
   auth/            password hashing, TOTP, attempt limiting, the setup QR code
@@ -427,6 +427,34 @@ its name: TON wallets and the TON chain are drawn with the TON logo.
 TonAPI has no image for the native coin, and a lookup by ticker finds an unrelated token that shares it
 (Tokamak Network), so the TON logo is named explicitly.
 
+### Hedera
+
+A Hedera account is added by its ID, `0.0.10985916`, which wallets may show with a checksum after a dash
+(`0.0.123-vfmkw`, HIP-15). The checksum is checked against mainnet and dropped, so both spellings are one account.
+A checksum that does not match is refused with a message saying so, since the dialog, which does not compute it,
+already showed the address as Hedera. The account's EVM address would be taken for an EVM wallet and read by
+Zerion, which does not cover Hedera.
+
+Balances come from Hedera's public mirror node, without a key: HBAR and the staking reward not yet paid out
+(`/api/v1/accounts/{id}`), and the tokens with their decimals, page by page (`/api/v1/accounts/{id}/tokens`).
+Staked HBAR stays in the balance on Hedera, so only that reward is added, as a reward. An ID the mirror node does
+not know answers 404, and a deleted account answers with `deleted: true` and no balance: both fail the account with
+a plain message, so a deleted account does not pass for an empty one.
+
+An account with free automatic associations takes any token anyone sends, so, as on TON, only vetted tokens count:
+those SaucerSwap's public token list (`api.saucerswap.finance/tokens`) marks `dueDiligenceComplete`, about fifty.
+The same list gives every price, HBAR's under the ID `0.0.0`. It is about 400 KB and reused for five minutes, so a
+run asks for it once. SaucerSwap calls its wrapped HBAR HBAR too, so such a token is read as WHBAR, which
+`assets.json` makes an alias of HBAR. Bridged tokens named with `[hts]` keep their names, since they trade far
+below the coins they stand for.
+
+Each token's ID is kept as its contract, and CoinGecko takes Hedera IDs as they are on its `hedera-hashgraph`
+platform, so a Hedera token without a Binance market gets heat. Contracts are kept by symbol, and the vetted list
+has symbols that two tokens share, such as HCHF, whose older token trades at a third of the newer one: such a
+symbol names no contract, so heat is never read from the other token. No logo is named: SaucerSwap's image for USDC
+would take turns with Zerion's on every update, and CoinGecko finds the right one by ticker for HBAR and the
+vetted tokens.
+
 ### Market data and Fear & Greed
 
 Candles include the one still in progress. Funding is averaged over the last three days and expressed per 8
@@ -477,9 +505,10 @@ The thresholds and weights are in the [user guide](guide.md#heat-score). In addi
   neutral.
 - Stablecoins and assets under a dollar are not scored. One asset failing does not stop the rest.
 - A token without a Binance market is scored from CoinGecko's daily prices of its contract. Zerion names the
-  contract of each token on the chain it is held on (`token_contracts`), and the contract of the largest holding
-  is asked first, so a ticker shared by unrelated coins does not mix them up. Chains are mapped to CoinGecko's
-  platforms by a fixed list; a token on another chain, or held only on an exchange, has no score.
+  contract of each token on the chain it is held on, and the Hedera reader its token ID (`token_contracts`). The
+  contract of the largest holding is asked first, so a ticker shared by unrelated coins does not mix them up.
+  Chains are mapped to CoinGecko's platforms by a fixed list; a token on another chain, or held only on an
+  exchange, has no score.
 - Those prices are fetched apart from the signals run, after each update, a few tokens at a time so that all of
   them are fetched once over a day: the batch is the number of such tokens times the update interval, divided by
   a day. A token never fetched goes first, then the one fetched longest ago, once its history is a day old. A
@@ -526,7 +555,7 @@ Exchanges are drawn with their own logo. No exchange API names one, so it comes 
 one request for all of them, by CoinGecko's id (`binance`, `bybit_spot`, `okex`, `gate`, `bingx`). Until it is
 stored, Binance falls back to BNB, OKX to OKB, Gate to GT, and Bybit and BingX, which have no coin of their own, to
 their initials. Wallets are drawn
-with their native coin: EVM with ETH, Solana with SOL, TON with TON.
+with their native coin: EVM with ETH, Solana with SOL, TON with TON, Hedera with HBAR.
 
 The logos the add dialog shows are wanted whatever the portfolio holds: the native coins, the exchanges and the
 chains a pasted EVM or Solana address is read on (Ethereum, Base, Arbitrum, BNB Chain, Optimism, Polygon, Solana).
@@ -872,7 +901,7 @@ and `PRAGMA user_version` records how many have run.
 | `signals`            | Market readings and heat score per asset, with the Binance market used or CoinGecko                            |
 | `price_changes`      | Each asset's latest price change over 24 hours, 7 and 30 days, from the signals run                            |
 | `price_histories`    | A year of daily closes from CoinGecko per token without a Binance market, and when they were fetched           |
-| `token_contracts`    | The contract of each token on each chain, as Zerion names it                                                   |
+| `token_contracts`    | The contract of each token on each chain, as Zerion or the Hedera reader names it                              |
 | `heat_seen`          | Per person and asset, the start of the overheated episode they dismissed                                       |
 | `sessions`           | Hashes of session tokens, whose they are, and their expiry                                                     |
 | `settings`           | Last update and signals run, Zerion's daily allowance, when the chain list was fetched, the sealed VAPID keys  |

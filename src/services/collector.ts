@@ -15,6 +15,7 @@ import {
 import { CLIENTS, exchangeKeys, isExchange } from './exchanges.ts';
 import { noteLogos } from './logos.ts';
 import { collectAster } from '../sources/aster.ts';
+import { collectHedera } from '../sources/hedera.ts';
 import { collectLighter } from '../sources/lighter.ts';
 import { collectTon } from '../sources/ton.ts';
 import { collectZerion } from '../sources/zerion.ts';
@@ -56,6 +57,8 @@ function collectAccount(
       return collectZerion(db, config.zerion.apiKey, account.address, 'solana', { onWait });
     case 'ton':
       return collectTon(config.tonapi.apiKey, account.address, onWait);
+    case 'hedera':
+      return collectHedera(account.address);
   }
 }
 

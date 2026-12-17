@@ -40,6 +40,7 @@ const NETWORKS = [
   ['evm', /^0x[0-9a-fA-F]{40}$/, 'EVM', 'all chains at once'],
   ['ton', /^(?:[A-Za-z0-9_-]{48}|-?\d+:[0-9a-fA-F]{64})$/, 'TON', 'GRAM and verified jettons'],
   ['solana', /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, 'Solana', null],
+  ['hedera', /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[a-z]{5})?$/, 'Hedera', 'HBAR and verified tokens'],
 ];
 
 const addForm = $('add-form');
@@ -176,7 +177,7 @@ function showDetected() {
   if (!found) {
     $('detected').replaceChildren(
       ...(address
-        ? [h('span', {}, 'This does not look like an EVM, Solana or TON address yet.')]
+        ? [h('span', {}, 'This does not look like an EVM, Solana, TON or Hedera address yet.')]
         : [walletStack(), h('span', {}, 'The network is recognised from the address.')]),
     );
     return;

@@ -6,6 +6,7 @@ test('detects the network from the address format', () => {
   assert.equal(parseAddress('0x52908400098527886E0F7030069857D2E4169EE7').kind, 'evm');
   assert.equal(parseAddress('So11111111111111111111111111111111111111112').kind, 'solana');
   assert.equal(parseAddress('EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N').kind, 'ton');
+  assert.equal(parseAddress('0.0.123').kind, 'hedera');
 });
 
 test('the same wallet written differently has the same key', () => {
@@ -16,10 +17,15 @@ test('the same wallet written differently has the same key', () => {
   const friendly = parseAddress('EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N');
   const raw = parseAddress('0:83dfd552e63729b472fcbcc8c45ebcc6691702558b68ec7527e1ba403a0f31a8');
   assert.equal(friendly.key, raw.key);
+
+  const checked = parseAddress('0.0.123-vfmkw');
+  assert.deepEqual([checked.address, checked.key], ['0.0.123', parseAddress('0.0.123').key]);
 });
 
 test('rejects malformed addresses', () => {
   assert.throws(() => parseAddress('0x1234'));
   assert.throws(() => parseAddress('not an address'));
   assert.throws(() => parseAddress('EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2M'));
+  assert.throws(() => parseAddress('0.0.124-vfmkw'), /^Error: The checksum does not match account 0\.0\.124\./);
+  assert.throws(() => parseAddress('0.0.0123'));
 });
