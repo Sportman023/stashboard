@@ -75,8 +75,9 @@ that name, the same password and the same authenticator, then change the name at
 
 Use **Add wallet or exchange** on the dashboard.
 
-- **Wallets**: paste a public address. The network (EVM, Solana or TON) is recognised from the address. One
-  EVM address covers every EVM chain and DeFi protocol Zerion knows, and the Lighter and Aster exchanges.
+- **Wallets**: paste a public address, or a Hedera account ID such as `0.0.10985916`. The network (EVM, Solana,
+  TON or Hedera) is recognised from it. One EVM address covers every EVM chain and DeFi protocol Zerion knows, and
+  the Lighter and Aster exchanges.
 - **Exchanges**: Binance, Bybit, OKX, Gate or BingX, with an API key that can only read. See
   [Exchange keys](#exchange-keys).
 

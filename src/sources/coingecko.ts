@@ -26,6 +26,7 @@ const PLATFORMS: Record<string, string> = {
   ink: 'ink',
   zora: 'zora-network',
   robinhood: 'robinhood',
+  hedera: 'hedera-hashgraph',
 };
 
 export const coingeckoPlatform = (chain: string): string | null => PLATFORMS[chain] ?? null;

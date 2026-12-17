@@ -29,8 +29,8 @@ export function logo(kind, key, label = key) {
 
 export const EXCHANGES = { binance: 'Binance', bybit: 'Bybit', okx: 'OKX', gate: 'Gate', bingx: 'BingX' };
 export const isExchange = (kind) => Object.hasOwn(EXCHANGES, kind);
-const KIND_TOKEN = { binance: 'BNB', okx: 'OKB', gate: 'GT', evm: 'ETH', solana: 'SOL', ton: 'TON' };
-const CHAIN_TOKEN = { binance: 'BNB', okx: 'OKB', gate: 'GT', ton: 'TON' };
+const KIND_TOKEN = { binance: 'BNB', okx: 'OKB', gate: 'GT', evm: 'ETH', solana: 'SOL', ton: 'TON', hedera: 'HBAR' };
+const CHAIN_TOKEN = { binance: 'BNB', okx: 'OKB', gate: 'GT', ton: 'TON', hedera: 'HBAR' };
 const CHAIN_FALLBACK = { ethereum: 'ETH', 'binance-smart-chain': 'BNB', solana: 'SOL' };
 const hasLogo = (spec) => Boolean(spec?.key) && state.logos.has(`${spec.kind}/${spec.key}`);
 
@@ -69,10 +69,10 @@ function logoStack(logos) {
 }
 
 export const chainStack = (ids) => logoStack(ids.filter((id) => hasLogo(chainLogoSpec(id))).map(chainLogo));
-export const walletStack = () => logoStack(['evm', 'solana', 'ton'].map(kindLogo));
+export const walletStack = () => logoStack(['evm', 'solana', 'ton', 'hedera'].map(kindLogo));
 export const exchangeStack = () => logoStack(Object.keys(EXCHANGES).map(kindLogo));
 
-export const KINDS = { ...EXCHANGES, evm: 'EVM', solana: 'Solana', ton: 'TON' };
+export const KINDS = { ...EXCHANGES, evm: 'EVM', solana: 'Solana', ton: 'TON', hedera: 'Hedera' };
 export const TYPES = {
   wallet: 'Wallet',
   earn: 'Earn',

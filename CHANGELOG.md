@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Hedera wallets. Paste an account ID such as `0.0.10985916`, with or without its checksum, and Stashboard reads
+  its HBAR, the staking reward not yet paid out, and the tokens SaucerSwap has vetted, priced by SaucerSwap. No
+  key is needed.
 - Other sites on the server can share its Caddy. A site block in a `.caddy` file in `sites/`, next to the
   `Caddyfile`, is served too, and updates leave the folder alone. A site added to the `Caddyfile` itself
   disappeared after an update once Caddy restarted.

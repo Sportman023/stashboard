@@ -94,7 +94,12 @@ function find(db: DatabaseSync, userId: number, key: string, resolveFor: Resolve
   return { entry, rank: place < 0 ? null : place + 1, portfolios: ranked.length };
 }
 
-const WALLETS: Record<string, string> = { evm: 'EVM wallet', solana: 'Solana wallet', ton: 'TON wallet' };
+const WALLETS: Record<string, string> = {
+  evm: 'EVM wallet',
+  solana: 'Solana wallet',
+  ton: 'TON wallet',
+  hedera: 'Hedera wallet',
+};
 
 export function boardPortfolio(db: DatabaseSync, userId: number, key: string, resolveFor: ResolveFor) {
   const found = find(db, userId, key, resolveFor);

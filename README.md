@@ -5,14 +5,15 @@ spread across exchanges, several chains and a handful of DeFi protocols.
 
 ![The Stashboard overview with demo data: net worth, accounts, allocation by category and 30 days of history](assets/screenshots/overview.png)
 
-Stashboard reads your balances from Binance, Bybit, OKX, Gate, BingX, EVM chains, Solana and TON, merges them into
-one portfolio, shows how it is allocated, keeps its history, and scores every position from cold to overheated. It
-runs on your own server, needs only free API keys, and never asks for anything that can move your money.
+Stashboard reads your balances from Binance, Bybit, OKX, Gate, BingX, EVM chains, Solana, TON and Hedera, merges
+them into one portfolio, shows how it is allocated, keeps its history, and scores every position from cold to
+overheated. It runs on your own server, needs only free API keys, and never asks for anything that can move your
+money.
 
 ## What it does
 
-- **One net worth** across Binance, Bybit, OKX, Gate and BingX, wallets on any EVM chain, Solana and TON,
-  positions in DeFi protocols, and perpetuals on Lighter and Aster.
+- **One net worth** across Binance, Bybit, OKX, Gate and BingX, wallets on any EVM chain, Solana, TON and
+  Hedera, positions in DeFi protocols, and perpetuals on Lighter and Aster.
 - **Allocation** by category, asset, chain, account or kind, with every place an asset is held.
 - **History** of the whole portfolio, changes over 24 hours, 7 and 30 days, and the average entry of each
   asset since you added its accounts.
@@ -100,6 +101,7 @@ All screenshots use the demo data.
 | Lighter and Lighter on Robinhood Chain                  | Lighter public API | None                    |
 | Aster: futures collateral with PnL, spot, staked ASTER  | Aster public RPC   | None, privacy mode off  |
 | TON: GRAM (formerly TON) and jettons                    | TonAPI             | Free key, optional      |
+| Hedera: HBAR, staking rewards, tokens SaucerSwap vetted | Hedera mirror node | None                    |
 | Heat for tokens off Binance, logos and categories       | CoinGecko          | Free demo key, optional |
 | RSI, funding, open interest                             | Binance public API | None                    |
 | Fear & Greed                                            | alternative.me     | None                    |

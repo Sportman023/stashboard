@@ -223,7 +223,7 @@ export function historyView(
   return thinned;
 }
 
-const NATIVE_TOKENS = ['BNB', 'OKB', 'GT', 'ETH', 'SOL', 'TON'];
+const NATIVE_TOKENS = ['BNB', 'OKB', 'GT', 'ETH', 'SOL', 'TON', 'HBAR'];
 const NETWORK_CHAINS = ['ethereum', 'base', 'arbitrum', 'binance-smart-chain', 'optimism', 'polygon', 'solana'];
 
 export function wantedLogos(states: AccountState[], resolve: (symbol: string) => Asset): Wanted[] {
