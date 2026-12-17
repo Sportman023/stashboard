@@ -6,7 +6,16 @@ import { bybitStreams } from '../sources/bybit-history.ts';
 import { tonEvents } from '../sources/ton-history.ts';
 import { zerionQuota } from '../sources/zerion.ts';
 import { zerionTransactions } from '../sources/zerion-history.ts';
-import { listAccounts, listUsers, lotSyncStates, saveLotSync, upsertLots, type Account } from '../storage/index.ts';
+import {
+  getSetting,
+  listAccounts,
+  listUsers,
+  lotSyncStates,
+  saveLotSync,
+  setSetting,
+  upsertLots,
+  type Account,
+} from '../storage/index.ts';
 import { exchangeKeys } from './exchanges.ts';
 
 export type LotSyncEvent =
@@ -18,9 +27,14 @@ export type LotSyncEvent =
 export const SYNCED_KINDS: readonly string[] = ['evm', 'ton', 'bybit'];
 
 const ZERION_SHARE = 0.05;
+const ZERION_MANUAL_SHARE = 0.01;
 const ZERION_ASSUMED_DAY_LIMIT = 500;
+const ZERION_MIN_PAGES = 2;
+const ZERION_MANUAL_SPENT = 'basis_zerion_manual';
 const EXCHANGE_PAGES = 400;
 const TON_PAGES = 60;
+const REMOVED = 'This account was removed while its history was being read';
+const NO_SHARE = "Zerion's share for today is spent. This wallet is read on the next daily sync";
 
 function streamsFor(db: DatabaseSync, config: Config, account: Account): LotStream[] {
   switch (account.kind) {
@@ -39,11 +53,30 @@ function streamsFor(db: DatabaseSync, config: Config, account: Account): LotStre
   }
 }
 
-export function zerionPagesPerWallet(wallets: number, dayLimit: number | null): number {
-  if (wallets === 0) return 0;
-  const total = Math.max(wallets * 2, Math.floor(ZERION_SHARE * (dayLimit ?? ZERION_ASSUMED_DAY_LIMIT)));
-  return Math.max(2, Math.floor(total / wallets));
+export function allotPages(total: number, wallets: number): number[] {
+  if (wallets === 0) return [];
+  const each = Math.max(ZERION_MIN_PAGES, Math.floor(total / wallets));
+  const served = Math.min(wallets, Math.floor(total / each));
+  return Array.from({ length: wallets }, (_, i) => (i < served ? each : 0));
 }
+
+export const zerionSharePages = (dayLimit: number | null, manual: boolean): number =>
+  Math.floor((manual ? ZERION_MANUAL_SHARE : ZERION_SHARE) * (dayLimit ?? ZERION_ASSUMED_DAY_LIMIT));
+
+interface ManualSpent {
+  day: string;
+  pages: number;
+}
+
+function manualSpent(db: DatabaseSync, day: string): number {
+  const raw = getSetting(db, ZERION_MANUAL_SPENT);
+  if (!raw) return 0;
+  const spent = JSON.parse(raw) as ManualSpent;
+  return spent.day === day ? spent.pages : 0;
+}
+
+const byLastSync = (states: Map<number, string | null>, a: Account, b: Account): number =>
+  (states.get(a.id) ?? '').localeCompare(states.get(b.id) ?? '');
 
 interface SyncOptions {
   userId?: number;
@@ -67,7 +100,22 @@ export async function syncLots(
   if (people.length === 0) return;
   const all = people.flatMap((p) => p.accounts);
   notify({ type: 'start', accounts: all });
-  const zerionPages = zerionPagesPerWallet(all.filter((a) => a.kind === 'evm').length, zerionQuota().dayLimit);
+
+  const manual = userId !== undefined;
+  const day = now().slice(0, 10);
+  let spent = manual ? manualSpent(db, day) : 0;
+  const wallets = all.filter((a) => a.kind === 'evm');
+  const lastSync = new Map(
+    lotSyncStates(
+      db,
+      wallets.map((a) => a.id),
+    )
+      .filter((s) => s.source === 'zerion')
+      .map((s) => [s.accountId, s.syncedAt]),
+  );
+  const ordered = [...wallets].sort((a, b) => byLastSync(lastSync, a, b));
+  const total = Math.max(0, zerionSharePages(zerionQuota().dayLimit, manual) - spent);
+  const zerionPages = new Map(allotPages(total, ordered.length).map((pages, i) => [ordered[i]!.id, pages]));
 
   for (const person of people) {
     for (const account of person.accounts) {
@@ -82,30 +130,55 @@ export async function syncLots(
         notify({ type: 'done', accountId: account.id, ok: false, note: errorText(err) });
         continue;
       }
-      const budget: PageBudget = {
-        pages: account.kind === 'evm' ? zerionPages : account.kind === 'ton' ? TON_PAGES : EXCHANGE_PAGES,
-      };
+      const allotted =
+        account.kind === 'evm' ? zerionPages.get(account.id)! : account.kind === 'ton' ? TON_PAGES : EXCHANGE_PAGES;
+      if (allotted === 0) {
+        notify({ type: 'done', accountId: account.id, ok: true, note: NO_SHARE });
+        continue;
+      }
+      const budget: PageBudget = { pages: allotted };
       const saved = new Map(lotSyncStates(db, [account.id]).map((s) => [s.source, s.cursor]));
+      let gone = false;
       for (const stream of streams) {
         const cursor = saved.get(stream.source) ?? null;
         try {
           const result = await stream.fetch(cursor, budget, onWait);
-          upsertLots(db, person.userId, account.id, stream.source, result.lots);
           const note = result.warnings.length > 0 ? result.warnings.join('. ') : null;
-          saveLotSync(db, account.id, stream.source, { cursor: result.cursor, syncedAt: now(), error: note });
-          if (note) problems.push(note);
+          const kept =
+            upsertLots(db, person.userId, account.id, stream.source, result.lots) !== null &&
+            saveLotSync(db, account.id, stream.source, {
+              cursor: result.cursor,
+              syncedAt: result.error ? null : now(),
+              error: result.error ?? note,
+              caughtUp: result.backfilled,
+            });
+          if (!kept) {
+            gone = true;
+            break;
+          }
+          if (result.error) {
+            problems.push(result.error);
+            failed = true;
+          } else if (note) problems.push(note);
         } catch (err) {
           const message = errorText(err);
-          saveLotSync(db, account.id, stream.source, { cursor, syncedAt: null, error: message });
           problems.push(message);
           failed = true;
+          if (!saveLotSync(db, account.id, stream.source, { cursor, syncedAt: null, error: message, caughtUp: null })) {
+            gone = true;
+            break;
+          }
         }
+      }
+      if (manual && account.kind === 'evm') {
+        spent += allotted - Math.max(0, budget.pages);
+        setSetting(db, ZERION_MANUAL_SPENT, JSON.stringify({ day, pages: spent } satisfies ManualSpent));
       }
       notify({
         type: 'done',
         accountId: account.id,
-        ok: !failed,
-        note: problems.length > 0 ? problems.join('. ') : undefined,
+        ok: !failed && !gone,
+        note: gone ? REMOVED : problems.length > 0 ? problems.join('. ') : undefined,
       });
     }
   }

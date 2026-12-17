@@ -4,9 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { loadConfig } from '../../src/lib/config.ts';
-import { syncLots, zerionPagesPerWallet, type LotSyncEvent } from '../../src/services/lot-sync.ts';
+import { allotPages, syncLots, zerionSharePages, type LotSyncEvent } from '../../src/services/lot-sync.ts';
 import { resetZerionQuota, zerionTiming } from '../../src/sources/zerion.ts';
-import { ADMIN_ID, addUser, addWallet, listLots, lotSyncStates, openDb } from '../../src/storage/index.ts';
+import {
+  ADMIN_ID,
+  addUser,
+  addWallet,
+  getSetting,
+  listLots,
+  lotSyncStates,
+  openDb,
+  removeAccount,
+  setSetting,
+} from '../../src/storage/index.ts';
 
 const original = globalThis.fetch;
 beforeEach(() => {
@@ -22,11 +32,15 @@ const BROKEN = '0x8617E340B3D01FA5F11F306F4090FD50E238070D';
 const config = { ...loadConfig('config.example.json') };
 config.zerion = { apiKey: 'key' };
 
-test('the Zerion share of a sync is a twentieth of the day, never less than two pages a wallet', () => {
-  assert.equal(zerionPagesPerWallet(0, 2000), 0);
-  assert.equal(zerionPagesPerWallet(1, 2000), 100);
-  assert.equal(zerionPagesPerWallet(4, 500), 6);
-  assert.equal(zerionPagesPerWallet(40, null), 2);
+test('the daily sync gets a twentieth of the Zerion day, manual syncs a hundredth, and wallets take turns when it is short', () => {
+  assert.equal(zerionSharePages(2000, false), 100);
+  assert.equal(zerionSharePages(2000, true), 20);
+  assert.equal(zerionSharePages(null, false), 25);
+  assert.deepEqual(allotPages(100, 1), [100]);
+  assert.deepEqual(allotPages(25, 4), [6, 6, 6, 6]);
+  assert.deepEqual(allotPages(25, 40), [...Array<number>(12).fill(2), ...Array<number>(28).fill(0)]);
+  assert.deepEqual(allotPages(0, 3), [0, 0, 0]);
+  assert.deepEqual(allotPages(10, 0), []);
 });
 
 test('each person’s wallets are read in turn, and one failing wallet leaves the others synced', async () => {
@@ -78,4 +92,73 @@ test('each person’s wallets are read in turn, and one failing wallet leaves th
 
   await syncLots(db, config, () => {}, { userId: ADMIN_ID });
   assert.equal(listLots(db, ADMIN_ID).length, 1, 'a second sync writes no duplicates');
+});
+
+const zerionPage = (hash: string) =>
+  new Response(
+    JSON.stringify({
+      data: [
+        {
+          id: hash,
+          attributes: {
+            operation_type: 'trade',
+            hash,
+            mined_at: '2026-01-01T00:00:00Z',
+            transfers: [{ fungible_info: { symbol: 'ETH' }, direction: 'in', quantity: { float: 1 }, price: 2000 }],
+          },
+        },
+      ],
+    }),
+  );
+
+test('manual syncs share a hundredth of the Zerion day, and once it is spent EVM wallets wait for the daily sync', async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), 'stashboard-test-')));
+  addWallet(db, ADMIN_ID, GOOD);
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return zerionPage(`0x${calls}`);
+  }) as typeof fetch;
+  const now = () => '2026-02-01T10:00:00.000Z';
+
+  await syncLots(db, config, () => {}, { userId: ADMIN_ID, now });
+  assert.equal(calls, 1);
+  assert.deepEqual(JSON.parse(getSetting(db, 'basis_zerion_manual')!), { day: '2026-02-01', pages: 1 });
+
+  setSetting(db, 'basis_zerion_manual', JSON.stringify({ day: '2026-02-01', pages: 5 }));
+  const events: LotSyncEvent[] = [];
+  await syncLots(db, config, (e) => events.push(e), { userId: ADMIN_ID, now });
+  assert.equal(calls, 1, 'nothing is asked of Zerion');
+  const done = events.find((e) => e.type === 'done');
+  assert.ok(done && done.type === 'done' && done.ok && /share for today is spent/.test(done.note ?? ''));
+
+  await syncLots(db, config, () => {}, { now });
+  assert.equal(calls, 2, 'the daily sync has its own share');
+  await syncLots(db, config, () => {}, { userId: ADMIN_ID, now: () => '2026-02-02T10:00:00.000Z' });
+  assert.equal(calls, 3, 'a new day starts the manual share over');
+});
+
+test('an account removed while it is read is skipped, and the accounts after it are still read', async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), 'stashboard-test-')));
+  const first = addWallet(db, ADMIN_ID, GOOD);
+  const second = addWallet(db, ADMIN_ID, BROKEN);
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    if (String(input).includes(GOOD)) removeAccount(db, ADMIN_ID, first.id);
+    return zerionPage('0x1');
+  }) as typeof fetch;
+  const events: LotSyncEvent[] = [];
+  await syncLots(db, config, (e) => events.push(e));
+  const done = events.filter((e) => e.type === 'done');
+  assert.deepEqual(
+    done.map((e) => e.type === 'done' && [e.accountId, e.ok]),
+    [
+      [first.id, false],
+      [second.id, true],
+    ],
+  );
+  assert.deepEqual(
+    listLots(db, ADMIN_ID).map((l) => l.accountId),
+    [second.id],
+  );
+  assert.deepEqual(lotSyncStates(db, [first.id]), []);
 });
