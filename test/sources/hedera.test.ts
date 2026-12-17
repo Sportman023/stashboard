@@ -18,7 +18,7 @@ function serve(route: (url: URL) => Answer): URL[] {
 }
 
 const LISTED = [
-  { id: '0.0.0', symbol: 'HBAR', priceUsd: 0.05, dueDiligenceComplete: true },
+  { id: '0.0.0', symbol: 'HBAR', priceUsd: 0.05, dueDiligenceComplete: false },
   { id: '0.0.1456986', symbol: 'HBAR', priceUsd: 0.05, dueDiligenceComplete: true },
   { id: '0.0.456858', symbol: 'USDC', priceUsd: 1, dueDiligenceComplete: true },
   { id: '0.0.731861', symbol: 'SAUCE', priceUsd: null, dueDiligenceComplete: true },

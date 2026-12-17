@@ -443,10 +443,10 @@ a plain message, so a deleted account does not pass for an empty one.
 
 An account with free automatic associations takes any token anyone sends, so, as on TON, only vetted tokens count:
 those SaucerSwap's public token list (`api.saucerswap.finance/tokens`) marks `dueDiligenceComplete`, about fifty.
-The same list gives every price, HBAR's under the ID `0.0.0`. It is about 400 KB and reused for five minutes, so a
-run asks for it once. SaucerSwap calls its wrapped HBAR HBAR too, so such a token is read as WHBAR, which
-`assets.json` makes an alias of HBAR. Bridged tokens named with `[hts]` keep their names, since they trade far
-below the coins they stand for.
+The same list gives every price, HBAR's under the ID `0.0.0`, which is taken whether or not it is marked, since
+HBAR is no token anyone can send. The list is about 400 KB and reused for five minutes, so a run asks for it once.
+SaucerSwap calls its wrapped HBAR HBAR too, so such a token is read as WHBAR, which `assets.json` makes an alias of
+HBAR. Bridged tokens named with `[hts]` keep their names, since they trade far below the coins they stand for.
 
 Each token's ID is kept as its contract, and CoinGecko takes Hedera IDs as they are on its `hedera-hashgraph`
 platform, so a Hedera token without a Binance market gets heat. Contracts are kept by symbol, and the vetted list

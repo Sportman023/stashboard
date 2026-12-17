@@ -28,7 +28,7 @@ interface Vetted {
 
 async function vettedTokens(): Promise<Map<string, Vetted>> {
   if (listed && Date.now() - listed.at < LIST_REUSE_MS) return listed.tokens;
-  const rows = (await getJson<ListedToken[]>(SAUCERSWAP)).filter((t) => t.dueDiligenceComplete);
+  const rows = (await getJson<ListedToken[]>(SAUCERSWAP)).filter((t) => t.dueDiligenceComplete || t.id === HBAR);
   const symbolOf = (t: ListedToken): string => (t.symbol === 'HBAR' && t.id !== HBAR ? 'WHBAR' : t.symbol);
   const shared = new Map<string, number>();
   for (const t of rows) shared.set(symbolOf(t), (shared.get(symbolOf(t)) ?? 0) + 1);
