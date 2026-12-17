@@ -34,12 +34,13 @@ export interface LotPatch {
   note?: string | null;
 }
 
-interface LotSyncState {
+export interface LotSyncState {
   accountId: number;
   source: string;
   cursor: unknown;
   syncedAt: string | null;
   error: string | null;
+  caughtUp: boolean;
 }
 
 export const MANUAL_SOURCE = 'manual';
@@ -61,12 +62,13 @@ export function upsertLots(
   accountId: number,
   source: string,
   lots: LotRecord[],
-): number {
+): number | null {
+  if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(accountId)) return null;
   const upsert = db.prepare(
     `INSERT INTO basis_lots (user_id, account_id, source, external_id, kind, symbol, side, quantity, price, counter, time)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (user_id, source, external_id) DO UPDATE SET
-       account_id = excluded.account_id, kind = excluded.kind, symbol = excluded.symbol, side = excluded.side,
+     ON CONFLICT (user_id, account_id, source, external_id) DO UPDATE SET
+       kind = excluded.kind, symbol = excluded.symbol, side = excluded.side,
        quantity = excluded.quantity, price = excluded.price, counter = excluded.counter, time = excluded.time`,
   );
   db.exec('BEGIN');
@@ -142,7 +144,7 @@ export function lotSyncStates(db: DatabaseSync, accountIds: number[]): LotSyncSt
   if (accountIds.length === 0) return [];
   const rows = db
     .prepare(
-      `SELECT account_id AS accountId, source, cursor, synced_at AS syncedAt, error FROM basis_sync
+      `SELECT account_id AS accountId, source, cursor, synced_at AS syncedAt, error, caught_up AS caughtUp FROM basis_sync
         WHERE account_id IN (${accountIds.map(() => '?').join(', ')}) ORDER BY account_id, source`,
     )
     .all(...accountIds) as {
@@ -151,19 +153,36 @@ export function lotSyncStates(db: DatabaseSync, accountIds: number[]): LotSyncSt
     cursor: string | null;
     syncedAt: string | null;
     error: string | null;
+    caughtUp: number;
   }[];
-  return rows.map((r) => ({ ...r, cursor: r.cursor === null ? null : (JSON.parse(r.cursor) as unknown) }));
+  return rows.map((r) => ({
+    ...r,
+    cursor: r.cursor === null ? null : (JSON.parse(r.cursor) as unknown),
+    caughtUp: r.caughtUp === 1,
+  }));
 }
 
 export function saveLotSync(
   db: DatabaseSync,
   accountId: number,
   source: string,
-  state: { cursor: unknown; syncedAt: string | null; error: string | null },
-): void {
+  state: { cursor: unknown; syncedAt: string | null; error: string | null; caughtUp: boolean | null },
+): boolean {
+  if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(accountId)) return false;
+  const caughtUp = state.caughtUp === null ? null : state.caughtUp ? 1 : 0;
   db.prepare(
-    `INSERT INTO basis_sync (account_id, source, cursor, synced_at, error) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO basis_sync (account_id, source, cursor, synced_at, error, caught_up) VALUES (?, ?, ?, ?, ?, COALESCE(?, 0))
      ON CONFLICT (account_id, source) DO UPDATE SET
-       cursor = excluded.cursor, synced_at = COALESCE(excluded.synced_at, basis_sync.synced_at), error = excluded.error`,
-  ).run(accountId, source, state.cursor === null ? null : JSON.stringify(state.cursor), state.syncedAt, state.error);
+       cursor = excluded.cursor, synced_at = COALESCE(excluded.synced_at, basis_sync.synced_at), error = excluded.error,
+       caught_up = COALESCE(?, basis_sync.caught_up)`,
+  ).run(
+    accountId,
+    source,
+    state.cursor === null ? null : JSON.stringify(state.cursor),
+    state.syncedAt,
+    state.error,
+    caughtUp,
+    caughtUp,
+  );
+  return true;
 }

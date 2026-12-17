@@ -222,7 +222,7 @@ const MIGRATIONS = [
      points     TEXT,
      fetched_at TEXT NOT NULL
    );`,
-  `CREATE TABLE IF NOT EXISTS basis_lots (
+  `CREATE TABLE basis_lots (
      id          INTEGER PRIMARY KEY,
      user_id     INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
      account_id  INTEGER REFERENCES accounts (id) ON DELETE CASCADE,
@@ -238,15 +238,16 @@ const MIGRATIONS = [
      note        TEXT,
      skipped     INTEGER NOT NULL DEFAULT 0,
      set_price   REAL,
-     UNIQUE (user_id, source, external_id)
+     UNIQUE (user_id, account_id, source, external_id)
    );
-   CREATE INDEX IF NOT EXISTS basis_lots_by_user ON basis_lots (user_id, time);
-   CREATE TABLE IF NOT EXISTS basis_sync (
+   CREATE INDEX basis_lots_by_user ON basis_lots (user_id, time);
+   CREATE TABLE basis_sync (
      account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
      source     TEXT NOT NULL,
      cursor     TEXT,
      synced_at  TEXT,
      error      TEXT,
+     caught_up  INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (account_id, source)
    );`,
 ];
