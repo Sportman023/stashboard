@@ -14,6 +14,7 @@ import {
   createSession,
   finishSnapshot,
   openDb,
+  saveLotSync,
   saveOutcome,
   setOnBoard,
   startSnapshot,
@@ -225,4 +226,44 @@ test('a deposit to Aave and back is a swap into the same asset and moves nothing
   assert.deepEqual(eth.basis, { price: 1000, covered: 1, untracked: 0, lots: 1 });
   const { lots } = (await call('GET', '/api/assets/ETH/lots', ADMIN_ID)).json();
   assert.equal(lots.filter((l: { sameAsset: boolean }) => l.sameAsset).length, 4);
+});
+
+test('coins without a record cannot be priced while any account is still being read', async () => {
+  const { call, db, wallets } = server();
+  const before = (await call('GET', '/api/assets/ETH/lots', ADMIN_ID)).json();
+  assert.equal(before.untracked, 2);
+  assert.equal(before.backfilling, true, 'a wallet never read may still hold the records');
+  saveLotSync(db, wallets[0]!.id, 'zerion', {
+    cursor: null,
+    syncedAt: '2026-01-01T00:00:00.000Z',
+    error: null,
+    caughtUp: false,
+  });
+  assert.equal((await call('GET', '/api/assets/ETH/lots', ADMIN_ID)).json().backfilling, true);
+  saveLotSync(db, wallets[0]!.id, 'zerion', {
+    cursor: null,
+    syncedAt: '2026-01-02T00:00:00.000Z',
+    error: null,
+    caughtUp: true,
+  });
+  assert.equal((await call('GET', '/api/assets/ETH/lots', ADMIN_ID)).json().backfilling, false);
+});
+
+test('an asset whose records all lack a price keeps the average entry from balance history', async () => {
+  const { call, db, wallets } = server();
+  upsertLots(db, ADMIN_ID, wallets[0]!.id, 'bybit:transfers', [
+    {
+      externalId: 'deposit:1',
+      kind: 'transfer',
+      symbol: 'ETH',
+      side: 'in',
+      quantity: 2,
+      price: null,
+      counter: null,
+      time: '2025-01-01T00:00:00Z',
+    },
+  ]);
+  const eth = ethOf((await call('GET', '/api/portfolio', ADMIN_ID)).json());
+  assert.equal(eth.basis!.price, null);
+  assert.equal(eth.entry, 3000);
 });

@@ -31,11 +31,12 @@ const checkNumber = (message, zero) => (value) => {
 
 export function basisCell(a) {
   const basis = a.basis;
-  const value = basis ? basis.price : a.entry;
+  const estimated = basis?.price == null;
+  const value = estimated ? a.entry : basis.price;
   const content = [
-    !basis && a.entry != null && h('span', { class: 'muted', title: 'Estimated from balance history' }, '≈ '),
+    estimated && value != null && h('span', { class: 'muted', title: 'Estimated from balance history' }, '≈ '),
     price(value),
-    basis && basis.covered < COVERED && h('span', { class: 'muted basis-share' }, ` ${percent(basis.covered)}`),
+    !estimated && basis.covered < COVERED && h('span', { class: 'muted basis-share' }, ` ${percent(basis.covered)}`),
   ];
   if (viewing) return h('span', {}, ...content);
   return h(
@@ -201,6 +202,18 @@ function lotRow(lot, key) {
 }
 
 function untrackedRow(detail) {
+  if (detail.backfilling) {
+    return h(
+      'div',
+      { class: 'lots-untracked' },
+      h(
+        'p',
+        {},
+        h('b', {}, `${units(detail.untracked)} ${detail.key}`),
+        ' you hold have no record yet. Their records may still arrive while the history is being read. Set what they cost once every account has been read.',
+      ),
+    );
+  }
   const input = h('input', {
     type: 'text',
     inputmode: 'decimal',
@@ -296,13 +309,21 @@ function syncLine(sync) {
   );
 }
 
+const typing = () => $('lots-body').contains(document.activeElement);
+
+function refreshSyncLine(sync) {
+  if (!shown) return;
+  shown.sync = sync;
+  $('lots-body').querySelector('.lots-sync')?.replaceWith(syncLine(sync));
+}
+
 function watch() {
   clearTimeout(polling);
   polling = setTimeout(async () => {
     if (!dialog.open) return;
     const sync = await api('/api/lots/sync').catch(() => null);
-    if (sync && (sync.running || sync.progress)) {
-      await render(sync);
+    if ((sync && (sync.running || sync.progress)) || typing()) {
+      if (sync) refreshSyncLine(sync);
       watch();
     } else await Promise.all([render(), actions.load()]);
   }, 1500);
@@ -478,16 +499,13 @@ function draw() {
   dialog.scrollTop = dialogTop;
 }
 
-async function render(knownSync) {
+async function render() {
   if (!current) return;
   const key = current;
   let detail;
   let sync;
   try {
-    [detail, sync] = await Promise.all([
-      api(`/api/assets/${encodeURIComponent(key)}/lots`),
-      knownSync ?? api('/api/lots/sync'),
-    ]);
+    [detail, sync] = await Promise.all([api(`/api/assets/${encodeURIComponent(key)}/lots`), api('/api/lots/sync')]);
   } catch (err) {
     setError('lots-error', err.message);
     return;

@@ -3,7 +3,17 @@ import { STABLECOINS_CATEGORY, type Asset } from '../domain/assets.ts';
 import { costBases, pairTransfers, untracked, type Basis, type Lot } from '../domain/basis.ts';
 import { explorerLink } from '../domain/explorers.ts';
 import { buildPortfolio } from '../domain/portfolio.ts';
-import { currentState, listAccounts, listLots, MANUAL_SOURCE, type LotRow } from '../storage/index.ts';
+import {
+  currentState,
+  listAccounts,
+  listLots,
+  lotSyncStates,
+  MANUAL_SOURCE,
+  type Account,
+  type LotRow,
+  type LotSyncState,
+} from '../storage/index.ts';
+import { SYNCED_KINDS } from './lot-sync.ts';
 
 interface BasisSummary {
   price: number | null;
@@ -76,6 +86,15 @@ interface LotView {
   manual: boolean;
 }
 
+function backfilling(accounts: Account[], states: LotSyncState[]): boolean {
+  return accounts
+    .filter((a) => SYNCED_KINDS.includes(a.kind))
+    .some((a) => {
+      const mine = states.filter((s) => s.accountId === a.id);
+      return mine.length === 0 || mine.some((s) => !s.caughtUp);
+    });
+}
+
 export function lotsOf(db: DatabaseSync, userId: number, resolve: (symbol: string) => Asset, key: string) {
   const asset = buildPortfolio(currentState(db, userId), resolve).assets.find((a) => a.key === key);
   const held = Math.max(asset?.quantity ?? 0, 0);
@@ -83,7 +102,8 @@ export function lotsOf(db: DatabaseSync, userId: number, resolve: (symbol: strin
   const lots = rows.map((row) => toLot(row, resolve));
   const paired = pairTransfers(lots);
   const basis = costBases(lots, new Map([[key, held]]), paired).get(key) ?? emptyBasis(held);
-  const labels = new Map(listAccounts(db, userId).map((a) => [a.id, a.label]));
+  const accounts = listAccounts(db, userId);
+  const labels = new Map(accounts.map((a) => [a.id, a.label]));
   const missing = untracked(basis);
   return {
     key,
@@ -91,6 +111,13 @@ export function lotsOf(db: DatabaseSync, userId: number, resolve: (symbol: strin
     stable: asset?.category === STABLECOINS_CATEGORY,
     basis,
     untracked: missing > 0 ? missing : null,
+    backfilling: backfilling(
+      accounts,
+      lotSyncStates(
+        db,
+        accounts.map((a) => a.id),
+      ),
+    ),
     lots: rows
       .map((row, i): LotView => ({
         id: row.id,
