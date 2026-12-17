@@ -208,9 +208,12 @@ read yet.
 - **Unknown prices.** A record without a price counts in the quantity but not in the average. The share of held
   coins that has a priced record is shown next to the average.
 - **Moves between own accounts.** A send and a receive of the same asset within a day and within 2% in quantity
-  pair up and are neutral.
+  pair up and are neutral. Both wallets of such a move report the same transaction under the same external id,
+  so a record is unique per account as well, and each wallet keeps its own side.
 - **Coins without a record.** Holdings beyond what the records explain are shown in the dialog as held without a
-  record, with a field to set their price. Setting it adds an `opening` record dated now.
+  record, with a field to set their price. Setting it adds an `opening` record dated now. While any of the
+  person's accounts is still being read for the first time, the field is not offered: the records that explain
+  those coins may still arrive, and a price set meanwhile would count them twice.
 - **Edits.** Any record can be left out of the average or repriced. A repriced synced record keeps the source
   price, and the price can be reset to it. Records added by hand can be removed; synced ones cannot, because the
   next sync would bring them back.
@@ -221,14 +224,27 @@ read yet.
 
 Records are read once a day, when no balance update is running, for everyone; the first check is two minutes
 after start. **Read trades now** in the dialog reads the person's own accounts on demand, at most once every ten
-minutes.
+minutes. Each reader returns what it found together with the cursor it reached, and when a page fails it returns
+the pages before it with the cursor at the failed page and the error, so the next sync carries on from there and
+nothing paid for is read twice. The sync saves records and cursor per stream, keeps the time of the last good sync
+on a failure, and skips an account removed while it was being read.
 
-- **Zerion** gets a twentieth of its daily allowance per sync, split between EVM wallets, at least two pages each.
-  A long history is read over several days; the cursor carries on.
+- **Zerion** gets a twentieth of its daily allowance for the daily sync and a hundredth, all presses together, for
+  manual syncs; the manual share spent is kept in `settings` per UTC day. Within a share every wallet gets at
+  least two pages. When that would exceed the share, the wallets least recently synced get their pages and the
+  rest wait for the next day, so the sync never eats into the 90% that balance updates plan with. A long history
+  is read over several days; the cursor carries on. Later passes ask for transactions since an hour before the
+  newest one seen.
 - **Bybit** is read in 7-day windows from two years back, deposits and withdrawals in 30-day windows. Older trades
-  need a record by hand. Fees are folded into a trade only when they are paid in the coin received.
-- **TonAPI** prices come from its rate chart, nearest of 200 points over the span of the events. Stablecoins count
-  at a dollar. A token TonAPI has no chart for stays without a price until one is set.
+  need a record by hand. Fees are folded into a trade only when they are paid in the coin received. Once caught up,
+  trades are read again from ten minutes back and transfers from three days back, and a deposit or withdrawal
+  still pending holds the transfer cursor at its creation time until it settles, since a pending row is not
+  recorded.
+- **TonAPI** events are asked with `subject_only`, and a transfer counts only when the wallet is its recipient or
+  sender; a payment between two other parties inside a trace is left out. An event still in progress is skipped,
+  and the cursor stays below it so it is read once it completes. Prices come from the rate chart, nearest of 200
+  points over the span of the events. Stablecoins count at a dollar. A token TonAPI has no chart for stays without
+  a price until one is set.
 
 Zerion's gas fees are not counted. Binance, OKX, Gate, BingX, Solana and Hedera are not read: adding one is a new
 `LotStream` in `src/sources/` and a case in `streamsFor` in `src/services/lot-sync.ts`.
@@ -967,7 +983,7 @@ and `PRAGMA user_version` records how many have run.
 | `push_subscriptions` | Each device that gets notifications: its push service URL, its keys and whose it is                            |
 | `notified`           | Per person and topic, the start of the episode they were last notified of                                      |
 | `basis_lots`         | Trade records; a sync rewrites what the source says, never `skipped`, `set_price` or `note`                    |
-| `basis_sync`         | Per account and source: the history cursor, the last good sync and the last error                              |
+| `basis_sync`         | Per account and source: the history cursor, the last good sync, the last error, and whether it is caught up    |
 
 A snapshot holds one person's reads in a run, or one account read on its own, and `snapshot_accounts` says
 which accounts. Runs before per-person snapshots hold everyone's reads in one. Migration 11 brought people in: the single owner and their hidden-amounts setting became person 1,
