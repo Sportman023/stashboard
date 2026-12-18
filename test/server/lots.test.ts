@@ -55,11 +55,11 @@ function server(env: NodeJS.ProcessEnv = {}) {
   });
   finishSnapshot(db, snapshot);
   const cookie = (userId: number) => `stashboard_session=${createSession(db, userId, 60_000)}`;
-  const { app } = createApp(ctx);
+  const { app, lots } = createApp(ctx);
   const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, who: number, payload?: object) =>
     app.inject({ method, url, headers: { cookie: cookie(who) }, ...(payload ? { payload } : {}) });
   for (const id of [ADMIN_ID, kate, bob]) setOnBoard(db, id, true);
-  return { app, db, call, kate, wallets };
+  return { app, db, call, kate, bob, wallets, lots };
 }
 
 const ethOf = (body: { assets: { key: string; basis: { price: number | null } | null; entry: unknown }[] }) =>
@@ -238,6 +238,7 @@ test('coins without a record cannot be priced while any account is still being r
     syncedAt: '2026-01-01T00:00:00.000Z',
     error: null,
     caughtUp: false,
+    failed: false,
   });
   assert.equal((await call('GET', '/api/assets/ETH/lots', ADMIN_ID)).json().backfilling, true);
   saveLotSync(db, wallets[0]!.id, 'zerion', {
@@ -245,8 +246,58 @@ test('coins without a record cannot be priced while any account is still being r
     syncedAt: '2026-01-02T00:00:00.000Z',
     error: null,
     caughtUp: true,
+    failed: false,
   });
   assert.equal((await call('GET', '/api/assets/ETH/lots', ADMIN_ID)).json().backfilling, false);
+});
+
+test('an account whose history keeps failing does not hold back pricing, and is named instead', async () => {
+  const { call, db, wallets } = server();
+  saveLotSync(db, wallets[0]!.id, 'zerion', {
+    cursor: null,
+    syncedAt: null,
+    error: 'Permission denied',
+    caughtUp: false,
+    failed: true,
+  });
+  const detail = (await call('GET', '/api/assets/ETH/lots', ADMIN_ID)).json();
+  assert.equal(detail.backfilling, false);
+  assert.deepEqual(detail.unread, ['evm-1']);
+  saveLotSync(db, wallets[0]!.id, 'zerion', {
+    cursor: null,
+    syncedAt: '2026-01-02T00:00:00.000Z',
+    error: null,
+    caughtUp: true,
+    failed: false,
+  });
+  assert.deepEqual((await call('GET', '/api/assets/ETH/lots', ADMIN_ID)).json().unread, []);
+});
+
+test('reading trades answers once the accounts are read, then waits out the gap', async () => {
+  const { call, kate } = server();
+  assert.equal((await call('POST', '/api/lots/sync', kate, {})).statusCode, 200);
+  const state = (await call('GET', '/api/lots/sync', kate)).json();
+  assert.equal(state.running, false);
+  assert.equal(state.gate.allowed, false);
+  assert.equal((await call('POST', '/api/lots/sync', kate, {})).statusCode, 429);
+});
+
+test('reading trades during a sync that covers the person follows it instead of starting another', async () => {
+  const { lots, kate, wallets } = server();
+  const daily = lots.sync();
+  await lots.read(kate, new Set([wallets[1]!.id]));
+  await daily;
+  assert.equal(lots.gate(kate).allowed, true, 'following a sync is not a sync of one’s own');
+});
+
+test('reading trades during someone else’s sync waits for it, then reads the person’s own accounts', async () => {
+  const { lots, kate, bob, wallets } = server();
+  const theirs = lots.sync(bob);
+  assert.equal(lots.gate(kate).allowed, true);
+  await lots.read(kate, new Set([wallets[1]!.id]));
+  await theirs;
+  assert.equal(lots.gate(kate).allowed, false);
+  assert.equal(lots.running, false);
 });
 
 test('an asset whose records all lack a price keeps the average entry from balance history', async () => {

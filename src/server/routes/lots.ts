@@ -109,9 +109,10 @@ export function registerLotRoutes(app: FastifyInstance, ctx: Context, lots: LotS
   app.post('/api/lots/sync', async (request, reply) => {
     const gate = lots.gate(request.userId);
     if (!gate.allowed) return reply.code(429).send({ error: gate.reason });
-    if (own(request.userId).length === 0)
+    const accounts = own(request.userId);
+    if (accounts.length === 0)
       return reply.code(400).send({ error: 'None of your accounts has a history to read yet' });
-    void lots.sync(request.userId);
+    await lots.read(request.userId, new Set(accounts.map((a) => a.id)));
     return { ok: true };
   });
 }

@@ -89,6 +89,9 @@ test('only finished deposits and withdrawals become moves, without a price', () 
     ],
   );
   assert.deepEqual(transferLots({ coin: 'ETH', amount: '1', status: 1, successAt: '1767225600000' }, true), []);
+  for (const status of [10012, 70012])
+    assert.equal(transferLots({ coin: 'ETH', amount: '1', status, successAt: '1767225600000' }, true).length, 1);
+  assert.deepEqual(transferLots({ coin: 'ETH', amount: '1', status: 70011, successAt: '1767225600000' }, true), []);
   assert.equal(
     transferLots(
       { coin: 'BTC', amount: '0.1', status: 'success', updateTime: '1767225600000', withdrawId: '9' },
@@ -176,6 +179,27 @@ test('a deposit or withdrawal still pending holds the cursor at the time it was 
   assert.equal(pendingSince({ coin: 'BTC', status: 'CancelByUser', createTime: '1' }, false, 1_800_000_000_000), null);
   assert.equal(pendingSince({ coin: 'ETH', status: 3, successAt: '1767225600000' }, true, 1_800_000_000_000), null);
   assert.equal(pendingSince({ coin: 'ETH', status: 2 }, true, 1_800_000_000_000), 1_800_000_000_000);
+  for (const status of [4, 10012, 70011, 70012])
+    assert.equal(pendingSince({ coin: 'ETH', status }, true, 1_800_000_000_000), null, String(status));
+  for (const status of [7, 10011, 70013])
+    assert.equal(pendingSince({ coin: 'ETH', status }, true, 1_800_000_000_000), 1_800_000_000_000, String(status));
+});
+
+test('a row pending for over a month stops holding the transfer cursor', async () => {
+  const now = Date.now();
+  const created = now - 40 * 86_400_000;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    const rows =
+      url.pathname.includes('withdraw') && Number(url.searchParams.get('startTime')) <= created
+        ? [{ coin: 'BTC', amount: '0.1', status: 'Unknown', createTime: String(created), withdrawId: '9' }]
+        : [];
+    return new Response(JSON.stringify(ok({ rows, nextPageCursor: '' })));
+  }) as typeof fetch;
+  const [, transfers] = bybitStreams(keys);
+  const result = await transfers!.fetch({ from: now - 50 * 86_400_000 }, { pages: 50 });
+  const { from } = result.cursor as { from: number };
+  assert.ok(Math.abs(from - (now - 3 * 86_400_000)) < 60_000);
 });
 
 test('transfers are read again from a pending withdrawal, and from three days back once caught up', async () => {

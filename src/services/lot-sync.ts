@@ -151,6 +151,7 @@ export async function syncLots(
               syncedAt: result.error ? null : now(),
               error: result.error ?? note,
               caughtUp: result.backfilled,
+              failed: result.error !== undefined,
             });
           if (!kept) {
             gone = true;
@@ -164,7 +165,15 @@ export async function syncLots(
           const message = errorText(err);
           problems.push(message);
           failed = true;
-          if (!saveLotSync(db, account.id, stream.source, { cursor, syncedAt: null, error: message, caughtUp: null })) {
+          if (
+            !saveLotSync(db, account.id, stream.source, {
+              cursor,
+              syncedAt: null,
+              error: message,
+              caughtUp: null,
+              failed: true,
+            })
+          ) {
             gone = true;
             break;
           }

@@ -86,13 +86,18 @@ interface LotView {
   manual: boolean;
 }
 
-function backfilling(accounts: Account[], states: LotSyncState[]): boolean {
-  return accounts
-    .filter((a) => SYNCED_KINDS.includes(a.kind))
-    .some((a) => {
-      const mine = states.filter((s) => s.accountId === a.id);
-      return mine.length === 0 || mine.some((s) => !s.caughtUp);
-    });
+function historyOf(accounts: Account[], states: LotSyncState[]): { backfilling: boolean; unread: string[] } {
+  const status = (a: Account): 'reading' | 'failed' | 'read' => {
+    const mine = states.filter((s) => s.accountId === a.id);
+    const open = mine.filter((s) => !s.caughtUp);
+    if (mine.length === 0 || open.some((s) => !s.failed)) return 'reading';
+    return open.length > 0 ? 'failed' : 'read';
+  };
+  const synced = accounts.filter((a) => SYNCED_KINDS.includes(a.kind));
+  return {
+    backfilling: synced.some((a) => status(a) === 'reading'),
+    unread: synced.filter((a) => status(a) === 'failed').map((a) => a.label),
+  };
 }
 
 export function lotsOf(db: DatabaseSync, userId: number, resolve: (symbol: string) => Asset, key: string) {
@@ -111,7 +116,7 @@ export function lotsOf(db: DatabaseSync, userId: number, resolve: (symbol: strin
     stable: asset?.category === STABLECOINS_CATEGORY,
     basis,
     untracked: missing > 0 ? missing : null,
-    backfilling: backfilling(
+    ...historyOf(
       accounts,
       lotSyncStates(
         db,

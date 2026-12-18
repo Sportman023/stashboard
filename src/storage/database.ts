@@ -248,6 +248,7 @@ const MIGRATIONS = [
      synced_at  TEXT,
      error      TEXT,
      caught_up  INTEGER NOT NULL DEFAULT 0,
+     failed     INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (account_id, source)
    );`,
 ];

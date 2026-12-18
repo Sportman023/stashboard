@@ -11,8 +11,9 @@ const TRANSFER_WINDOW_MS = 30 * DAY_MS;
 const TRADE_OVERLAP_MS = 10 * 60 * 1000;
 const TRANSFER_OVERLAP_MS = 3 * DAY_MS;
 const CONVERT_PAGES = 20;
-const DEPOSIT_DONE = '3';
-const DEPOSIT_FAILED = '4';
+const PENDING_HOLD_MS = 30 * DAY_MS;
+const DEPOSIT_CREDITED = new Set(['3', '10012', '70012']);
+const DEPOSIT_ENDED = new Set([...DEPOSIT_CREDITED, '4', '70011']);
 const WITHDRAW_ENDED = new Set(['success', 'cancelbyuser', 'reject', 'fail']);
 
 export const bybitHistoryTiming = { pauseMs: 150 };
@@ -113,7 +114,8 @@ async function walkWindows(
       break;
     }
     lots.push(...window.lots);
-    if (window.pendingAt != null && (pending === null || window.pendingAt < pending)) pending = window.pendingAt;
+    const held = window.pendingAt != null && window.pendingAt >= now - PENDING_HOLD_MS ? window.pendingAt : null;
+    if (held !== null && (pending === null || held < pending)) pending = held;
     from = end;
   }
   const caughtUp = from >= now;
@@ -302,15 +304,15 @@ export async function executionLots(e: Execution, [base, quote]: [string, string
 
 export function pendingSince(row: Record<string, string | number>, deposit: boolean, fallback: number): number | null {
   const status = String(row.status ?? '').toLowerCase();
-  const ended = deposit ? status === DEPOSIT_DONE || status === DEPOSIT_FAILED : WITHDRAW_ENDED.has(status);
-  if (ended) return null;
-  const created = Number(deposit ? (row.createdTime ?? row.successAt) : row.createTime);
+  if (deposit ? DEPOSIT_ENDED.has(status) : WITHDRAW_ENDED.has(status)) return null;
+  if (deposit) return fallback;
+  const created = Number(row.createTime);
   return Number.isFinite(created) && created > 0 ? created : fallback;
 }
 
 export function transferLots(row: Record<string, string | number>, deposit: boolean): LotRecord[] {
   const status = String(row.status ?? '');
-  if (deposit ? status !== DEPOSIT_DONE : status.toLowerCase() !== 'success') return [];
+  if (deposit ? !DEPOSIT_CREDITED.has(status) : status.toLowerCase() !== 'success') return [];
   const time = Number(deposit ? (row.successAt ?? row.updatedTime) : (row.updateTime ?? row.createTime));
   const quantity = num(String(row.amount ?? ''));
   if (!(quantity > 0) || !Number.isFinite(time) || time <= 0) return [];

@@ -2,7 +2,7 @@ import { validate } from '/common/checks.js';
 import { h, icon, iconButton, segmented, select } from '/common/ui.js';
 import { api } from './api.js';
 import { setError } from './dialogs.js';
-import { ago, percent, price, units } from './format.js';
+import { ago, joinNames, percent, price, units } from './format.js';
 import { $, actions, viewing } from './state.js';
 
 const RECORD = {
@@ -19,7 +19,8 @@ const dialog = $('lots-dialog');
 const form = $('lots-form');
 let current = null;
 let side = 'in';
-let polling = null;
+let reading = false;
+let deferred = null;
 
 const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const today = () => new Date().toISOString().slice(0, 10);
@@ -249,6 +250,12 @@ function untrackedRow(detail) {
       h('b', {}, `${units(detail.untracked)} ${detail.key}`),
       ' you hold have no record. Set what they cost to count them in the average.',
     ),
+    detail.unread.length > 0 &&
+      h(
+        'p',
+        { class: 'muted' },
+        `${joinNames(detail.unread)} could not be read in full, so some records may be missing.`,
+      ),
     h(
       'span',
       { class: 'lot-price-edit' },
@@ -267,7 +274,6 @@ function syncLine(sync) {
       'Trades are read from EVM and TON wallets and Bybit. Add one to read its history.',
     );
   }
-  const running = sync.running || sync.progress;
   return h(
     'div',
     { class: 'lots-sync' },
@@ -299,34 +305,38 @@ function syncLine(sync) {
       {
         class: 'button',
         type: 'button',
-        disabled: !sync.gate.allowed || running,
+        disabled: !sync.gate.allowed || reading,
         title: sync.gate.reason ?? 'Read new trades now',
-        onclick: () => change(() => api('/api/lots/sync', { method: 'POST', body: '{}' })).then(watch),
+        onclick: readTrades,
       },
       icon('refresh-cw'),
-      running ? 'Reading…' : 'Read trades now',
+      reading ? 'Reading…' : 'Read trades now',
     ),
   );
 }
 
-const typing = () => $('lots-body').contains(document.activeElement);
-
-function refreshSyncLine(sync) {
-  if (!shown) return;
-  shown.sync = sync;
-  $('lots-body').querySelector('.lots-sync')?.replaceWith(syncLine(sync));
+function renderWhenIdle() {
+  const body = $('lots-body');
+  if (!body.contains(document.activeElement)) return render();
+  if (deferred) return;
+  deferred = (event) => {
+    if (body.contains(event.relatedTarget)) return;
+    void render();
+  };
+  body.addEventListener('focusout', deferred);
 }
 
-function watch() {
-  clearTimeout(polling);
-  polling = setTimeout(async () => {
-    if (!dialog.open) return;
-    const sync = await api('/api/lots/sync').catch(() => null);
-    if ((sync && (sync.running || sync.progress)) || typing()) {
-      if (sync) refreshSyncLine(sync);
-      watch();
-    } else await Promise.all([render(), actions.load()]);
-  }, 1500);
+async function readTrades() {
+  reading = true;
+  setError('lots-error', null);
+  if (shown) $('lots-body').querySelector('.lots-sync')?.replaceWith(syncLine(shown.sync));
+  try {
+    await api('/api/lots/sync', { method: 'POST', body: '{}' });
+  } catch (err) {
+    setError('lots-error', err.message);
+  }
+  reading = false;
+  await Promise.all([renderWhenIdle(), actions.load()]);
 }
 
 const ALL = '';
@@ -500,6 +510,10 @@ function draw() {
 }
 
 async function render() {
+  if (deferred) {
+    $('lots-body').removeEventListener('focusout', deferred);
+    deferred = null;
+  }
   if (!current) return;
   const key = current;
   let detail;
@@ -514,7 +528,6 @@ async function render() {
   $('lots-title').textContent = `${key} · average cost`;
   shown = { key, detail, sync };
   draw();
-  if (sync.running || sync.progress) watch();
 }
 
 async function openLots(key) {
@@ -582,5 +595,4 @@ form.addEventListener('submit', async (event) => {
 });
 dialog.addEventListener('close', () => {
   current = null;
-  clearTimeout(polling);
 });

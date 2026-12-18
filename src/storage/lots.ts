@@ -41,6 +41,7 @@ export interface LotSyncState {
   syncedAt: string | null;
   error: string | null;
   caughtUp: boolean;
+  failed: boolean;
 }
 
 export const MANUAL_SOURCE = 'manual';
@@ -144,7 +145,8 @@ export function lotSyncStates(db: DatabaseSync, accountIds: number[]): LotSyncSt
   if (accountIds.length === 0) return [];
   const rows = db
     .prepare(
-      `SELECT account_id AS accountId, source, cursor, synced_at AS syncedAt, error, caught_up AS caughtUp FROM basis_sync
+      `SELECT account_id AS accountId, source, cursor, synced_at AS syncedAt, error, caught_up AS caughtUp,
+              failed FROM basis_sync
         WHERE account_id IN (${accountIds.map(() => '?').join(', ')}) ORDER BY account_id, source`,
     )
     .all(...accountIds) as {
@@ -154,11 +156,13 @@ export function lotSyncStates(db: DatabaseSync, accountIds: number[]): LotSyncSt
     syncedAt: string | null;
     error: string | null;
     caughtUp: number;
+    failed: number;
   }[];
   return rows.map((r) => ({
     ...r,
     cursor: r.cursor === null ? null : (JSON.parse(r.cursor) as unknown),
     caughtUp: r.caughtUp === 1,
+    failed: r.failed === 1,
   }));
 }
 
@@ -166,23 +170,22 @@ export function saveLotSync(
   db: DatabaseSync,
   accountId: number,
   source: string,
-  state: { cursor: unknown; syncedAt: string | null; error: string | null; caughtUp: boolean | null },
+  state: { cursor: unknown; syncedAt: string | null; error: string | null; caughtUp: boolean | null; failed: boolean },
 ): boolean {
   if (!db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(accountId)) return false;
-  const caughtUp = state.caughtUp === null ? null : state.caughtUp ? 1 : 0;
   db.prepare(
-    `INSERT INTO basis_sync (account_id, source, cursor, synced_at, error, caught_up) VALUES (?, ?, ?, ?, ?, COALESCE(?, 0))
+    `INSERT INTO basis_sync (account_id, source, cursor, synced_at, error, caught_up, failed) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (account_id, source) DO UPDATE SET
        cursor = excluded.cursor, synced_at = COALESCE(excluded.synced_at, basis_sync.synced_at), error = excluded.error,
-       caught_up = COALESCE(?, basis_sync.caught_up)`,
+       caught_up = MAX(basis_sync.caught_up, excluded.caught_up), failed = excluded.failed`,
   ).run(
     accountId,
     source,
     state.cursor === null ? null : JSON.stringify(state.cursor),
     state.syncedAt,
     state.error,
-    caughtUp,
-    caughtUp,
+    state.caughtUp ? 1 : 0,
+    state.failed ? 1 : 0,
   );
   return true;
 }

@@ -19,6 +19,7 @@ export interface LotSync {
   readonly running: boolean;
   progressFor(own: Set<number>): SyncProgress | null;
   sync(userId?: number): Promise<void>;
+  read(userId: number, own: Set<number>): Promise<void>;
   gate(userId: number): LotGate;
   start(): void;
 }
@@ -33,6 +34,18 @@ export function createLotSync(ctx: Context, collection: Collection, log: Fastify
   let progress: SyncProgress | null = null;
   let running: Promise<void> | null = null;
   const manualAt = new Map<number, number>();
+  const waiters = new Set<{ own: Set<number>; resolve: () => void }>();
+
+  const pending = (own: Set<number>): boolean =>
+    progress?.accounts.some((a) => own.has(a.id) && (a.state === 'waiting' || a.state === 'reading')) ?? false;
+  const wake = (): void => {
+    for (const waiter of waiters) {
+      if (pending(waiter.own)) continue;
+      waiters.delete(waiter);
+      waiter.resolve();
+    }
+  };
+  const recent = (userId: number): boolean => Date.now() - (manualAt.get(userId) ?? 0) < MANUAL_GAP_MS;
 
   const track = (event: LotSyncEvent): void => {
     if (event.type === 'start') {
@@ -44,6 +57,7 @@ export function createLotSync(ctx: Context, collection: Collection, log: Fastify
     if (event.type === 'reading') Object.assign(entry, { state: 'reading', note: null });
     else if (event.type === 'waiting') entry.note = event.note;
     else Object.assign(entry, { state: event.ok ? 'done' : 'failed', note: event.note ?? null });
+    wake();
   };
 
   const sync = (userId?: number): Promise<void> => {
@@ -56,8 +70,20 @@ export function createLotSync(ctx: Context, collection: Collection, log: Fastify
       .finally(() => {
         running = null;
         progress = null;
+        wake();
       });
     return running;
+  };
+
+  const read = async (userId: number, own: Set<number>): Promise<void> => {
+    while (running) {
+      if (progress?.accounts.some((a) => own.has(a.id))) {
+        if (pending(own)) await new Promise<void>((resolve) => waiters.add({ own, resolve }));
+        return;
+      }
+      await running;
+    }
+    if (!recent(userId)) await sync(userId);
   };
 
   const due = (): boolean => Date.now() - Number(getSetting(ctx.db, SYNCED_AT) ?? 0) >= DAY_MS;
@@ -75,10 +101,10 @@ export function createLotSync(ctx: Context, collection: Collection, log: Fastify
       return accounts.length > 0 ? { accounts } : null;
     },
     sync,
+    read,
     gate(userId) {
       if (ctx.demo) return { allowed: false, reason: 'Demo data. Sync is off' };
-      if (running) return { allowed: false, reason: 'A sync is running' };
-      if (Date.now() - (manualAt.get(userId) ?? 0) < MANUAL_GAP_MS)
+      if (!running && recent(userId))
         return { allowed: false, reason: 'Synced a moment ago. Try again in a few minutes' };
       return { allowed: true, reason: null };
     },

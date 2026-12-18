@@ -86,6 +86,7 @@ test('removing a wallet takes its synced records and keeps those made by hand; r
     syncedAt: '2026-01-01T00:00:00.000Z',
     error: null,
     caughtUp: true,
+    failed: false,
   });
   addLot(db, kate, manual);
   assert.deepEqual(
@@ -110,12 +111,18 @@ test('a failed sync keeps the time of the last good one', () => {
     syncedAt: '2026-01-01T00:00:00.000Z',
     error: null,
     caughtUp: true,
+    failed: false,
   });
-  saveLotSync(db, wallet.id, 'zerion', { cursor: 1, syncedAt: null, error: 'down', caughtUp: null });
+  saveLotSync(db, wallet.id, 'zerion', { cursor: 1, syncedAt: null, error: 'down', caughtUp: null, failed: true });
   const [state] = lotSyncStates(db, [wallet.id]);
   assert.equal(state!.syncedAt, '2026-01-01T00:00:00.000Z');
   assert.equal(state!.error, 'down');
+  assert.equal(state!.failed, true);
   assert.equal(state!.caughtUp, true, 'a failure says nothing about how far the history was read');
+  saveLotSync(db, wallet.id, 'zerion', { cursor: 2, syncedAt: null, error: null, caughtUp: false, failed: false });
+  const [later] = lotSyncStates(db, [wallet.id]);
+  assert.equal(later!.caughtUp, true, 'a history read in full once stays read, whatever a later pass reaches');
+  assert.equal(later!.failed, false);
 });
 
 test('a move between two of the same person’s wallets keeps the record of each side', () => {
@@ -141,7 +148,7 @@ test('nothing is written for an account removed meanwhile', () => {
   removeAccount(db, ADMIN_ID, wallet.id);
   assert.equal(upsertLots(db, ADMIN_ID, wallet.id, 'zerion', [record('tx:0', 1, 1000)]), null);
   assert.equal(
-    saveLotSync(db, wallet.id, 'zerion', { cursor: null, syncedAt: null, error: 'x', caughtUp: null }),
+    saveLotSync(db, wallet.id, 'zerion', { cursor: null, syncedAt: null, error: 'x', caughtUp: null, failed: true }),
     false,
   );
   assert.deepEqual(listLots(db, ADMIN_ID), []);

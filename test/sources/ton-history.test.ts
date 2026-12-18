@@ -32,7 +32,7 @@ const event = (
   lt,
 });
 
-test('transfers take their side from the wallet’s place in them, swaps give both legs, and spam and others’ transfers are left out', () => {
+test('transfers take their side from the wallet’s place in them, swaps give both legs, and spam, transfers to itself and others’ transfers are left out', () => {
   const legs = eventLegs({
     events: [
       event('e0', 4, 1_767_225_600, [
@@ -40,6 +40,11 @@ test('transfers take their side from the wallet’s place in them, swaps give bo
           type: 'TonTransfer',
           status: 'ok',
           TonTransfer: { sender: { address: '0:contract' }, recipient: { address: '0:other' }, amount: 7e9 },
+        },
+        {
+          type: 'TonTransfer',
+          status: 'ok',
+          TonTransfer: { sender: { address: ME }, recipient: { address: ME }, amount: 3e9 },
         },
       ]),
       event('e1', 3, 1_767_225_600, [

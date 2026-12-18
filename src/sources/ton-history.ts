@@ -69,8 +69,11 @@ const jettonLeg = (j: JettonPreview | undefined, amount: string | undefined, sid
 const tonLeg = (nano: number | undefined, side: 'in' | 'out'): Leg | null =>
   nano ? { token: NATIVE, symbol: NATIVE_SYMBOL, side, quantity: nano / 1e9 } : null;
 
-const sideOf = (me: string, sender?: AccountAddress, recipient?: AccountAddress): 'in' | 'out' | null =>
-  recipient?.address === me ? 'in' : sender?.address === me ? 'out' : null;
+function sideOf(me: string, sender?: AccountAddress, recipient?: AccountAddress): 'in' | 'out' | null {
+  const sent = sender?.address === me;
+  const received = recipient?.address === me;
+  return sent === received ? null : received ? 'in' : 'out';
+}
 
 function legsOf(action: Action, me: string): { kind: LotKind; legs: Leg[] } | null {
   if (action.status && action.status !== 'ok') return null;
